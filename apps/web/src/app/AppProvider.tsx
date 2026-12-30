@@ -10,7 +10,7 @@ import { createGraph, type Graph } from '../graph/store'
 import { type Api, createApi } from '../lib/api'
 import { createPageHistory } from '../lib/history'
 import { whenIdle } from '../lib/idle'
-import { onServer } from '../lib/saved'
+import { onServer, saved } from '../lib/saved'
 import { createStore, type Store } from '../lib/store'
 import { readToolId, type ToolState } from '../lib/tool'
 import { saveTokens } from '../live/saveTokens'
@@ -27,6 +27,7 @@ import { rememberTarget } from '../state/last-target'
 import { createRefs, type Refs } from '../state/refs'
 import { createSession, readSeed, type Session } from '../state/session'
 import { createSettingsStore, type Settings } from '../state/settings'
+import { createSinceReview, type SinceReview } from '../state/since-review'
 import { createTabs, type Tabs } from '../state/tabs'
 import { createViewedStore, type Viewed } from '../state/viewed'
 import { createTerminalTabs, type TerminalTabs } from '../terminal/tabs'
@@ -41,6 +42,8 @@ export interface AppContextValue extends PlaceStores {
   settings: Store<Settings>
   reviews: Reviews
   viewed: Viewed
+  // Files that changed after they were viewed, each with a diff of only what is new.
+  sinceReview: SinceReview
   // The file whose history the sidebar shows, or null for the branch history.
   fileHistory: Store<string | null>
   graph: Graph
@@ -98,6 +101,9 @@ function AppState({ api, children }: { api?: Api; children: ReactNode }) {
     if (seed?.tokens) highlighter.prime(seed.tokens)
     const session = createSession(client, target, seed)
     const queries = { gh: githubQueries(client), git: gitQueries(client) }
+    const viewed = createViewedStore(saved, (target, { path, newSha, binary, submodule }) => {
+      if (newSha && !binary && !submodule) client.keepReviewed(target, path, newSha).catch(() => {})
+    })
     const value = {
       api: client,
       session,
@@ -108,7 +114,8 @@ function AppState({ api, children }: { api?: Api; children: ReactNode }) {
       }),
       settings: createSettingsStore(),
       reviews: createReviews(client),
-      viewed: createViewedStore(),
+      viewed,
+      sinceReview: createSinceReview(client, session, viewed),
       fileHistory: createStore<string | null>(null),
       history,
       ...location,

@@ -39,6 +39,19 @@ describe('pull review', () => {
     expect(store.get().pending).toEqual([])
   })
 
+  it('hands over each file viewed on GitHub once, as a later push is not what was viewed', async () => {
+    const store = createPullReview(api({ setViewed: async () => {} }))
+    await store.load(7)
+    expect(store.claimViewed('b.ts')).toBe(false)
+    expect(store.claimViewed('a.ts')).toBe(true)
+    expect(store.claimViewed('a.ts')).toBe(false)
+    // Marked from this page: the mark is already here.
+    await store.setViewed('b.ts', true)
+    expect(store.claimViewed('b.ts')).toBe(false)
+    await store.load(8)
+    expect(store.claimViewed('a.ts')).toBe(true)
+  })
+
   it('keeps a review not sent yet across a restart, per repository and pull request, until it is sent', async () => {
     const data = new Map<string, string>()
     const storage = {

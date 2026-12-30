@@ -3,10 +3,12 @@ import { Button, Progress } from '@duck-diff/ui'
 import { ArrowDownToLine, CircleCheck } from 'lucide-react'
 import { useApp } from '../app/AppProvider'
 import { useStore } from '../lib/store'
+import type { SinceState } from '../state/since-review'
 import { type ViewedState, viewedPaths } from '../state/viewed'
 import { treeOrder } from './tree-model'
 
 const selectViewed = (state: ViewedState) => state
+const selectSince = (state: SinceState) => state.files
 
 // How many of the shown files are viewed, and the first one not yet, as the tree orders them.
 export function reviewProgress(files: readonly ChangedFile[], viewed: ReadonlySet<string>) {
@@ -18,7 +20,9 @@ export function reviewProgress(files: readonly ChangedFile[], viewed: ReadonlySe
 
 // GitHub's "files viewed" count with a bar; clicking it goes to the next file to read.
 export function ViewedProgress({ files, target }: { files: readonly ChangedFile[]; target: DiffTarget }) {
-  const { viewed, diffFile } = useApp()
+  const { viewed, sinceReview, diffFile } = useApp()
+  const since = useStore(sinceReview, selectSince)
+  const again = files.filter((file) => since.has(file.path)).length
   const state = useStore(viewed, selectViewed)
   const { done, total, next } = reviewProgress(files, viewedPaths(state, target, files))
   if (!total) return null
@@ -37,6 +41,13 @@ export function ViewedProgress({ files, target }: { files: readonly ChangedFile[
         <span className="tabular-nums">
           <span className={finished ? 'text-tn-green' : 'text-foreground'}>{done}</span> / {total} viewed
         </span>
+        {again ? (
+          <span
+            className="min-w-0 truncate text-info"
+            title={`${again} changed since you viewed ${again === 1 ? 'it' : 'them'}`}>
+            {again} changed since
+          </span>
+        ) : null}
         {finished ? null : <ArrowDownToLine className="ms-auto size-4" />}
       </span>
       <Progress

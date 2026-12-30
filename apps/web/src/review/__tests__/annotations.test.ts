@@ -84,6 +84,30 @@ describe('createAnnotator', () => {
     expect(annotated?.annotations?.[0]).toMatchObject({ lineNumber: 0, metadata: { outdated: true } })
   })
 
+  it('puts only the new side notes on a file showing just its new changes, placed by its full diff', () => {
+    const annotate = createAnnotator()
+    const since = toDiffItem(PATCH.replace('@@ -1,2 +1,2 @@\n one\n-two\n+TWO', '@@ -8 +8 @@\n-eight\n+EIGHT'))
+    if (!since) throw new Error('no item')
+    const old = { ...comment, id: 'c2', side: 'deletions' as const, lineHash: lineHash('two') }
+    const left: GitHubReviewComment = { ...github(1, null, 2), side: 'LEFT' }
+    const [annotated] = annotate(
+      [since],
+      [comment, old],
+      { path: 'a.ts', side: 'deletions', line: 8, lineHash: 'x' },
+      new Set(),
+      [],
+      new Set(),
+      [left, github(2, null, 8)],
+      [{ path: 'a.ts', line: 8, side: 'LEFT', body: 'x' }],
+      new Map([['a.ts', item.fileDiff]]),
+    )
+    // Line 2 is not among the new changes, but the comment on it still stands and is not outdated.
+    expect(annotated?.annotations).toEqual([
+      { side: 'additions', lineNumber: 2, metadata: { kind: 'comment', comment, outdated: false } },
+      { side: 'additions', lineNumber: 8, metadata: { kind: 'github', thread: [github(2, null, 8)] } },
+    ])
+  })
+
   it('collapses folded files and opens them again', () => {
     const annotate = createAnnotator()
     const folded = annotate([item], [], null, new Set(['a.ts']))

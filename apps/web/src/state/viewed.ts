@@ -18,9 +18,31 @@ function mark(file: ChangedFile): string {
   return `${file.path}@${file.newSha ?? file.oldSha ?? ''}`
 }
 
+// The path and content of a mark; a path can hold an @ of its own.
+function readMark(entry: string): { path: string; sha: string } {
+  const at = entry.lastIndexOf('@')
+  return { path: entry.slice(0, at), sha: entry.slice(at + 1) }
+}
+
 export function viewedPaths(state: ViewedState, target: DiffTarget, files: readonly ChangedFile[]): Set<string> {
   const marks = new Set(state[targetKey(target)] ?? [])
   return new Set(files.filter((file) => marks.has(mark(file))).map((file) => file.path))
+}
+
+// Files that changed after they were viewed, with the content they were viewed at. One whose base is that content is
+// left out: its whole diff is what is new.
+export function reviewedBefore(
+  state: ViewedState,
+  target: DiffTarget,
+  files: readonly ChangedFile[],
+): Map<string, string> {
+  const marks = new Map((state[targetKey(target)] ?? []).map(readMark).map(({ path, sha }) => [path, sha]))
+  const found = new Map<string, string>()
+  for (const file of files) {
+    const sha = marks.get(file.path)
+    if (sha && sha !== (file.newSha ?? file.oldSha) && sha !== file.oldSha) found.set(file.path, sha)
+  }
+  return found
 }
 
 function load(storage: Pick<Storage, 'getItem'> | null, key: string): ViewedState | null {
@@ -34,7 +56,10 @@ function load(storage: Pick<Storage, 'getItem'> | null, key: string): ViewedStat
   }
 }
 
-export function createViewedStore(storage: Pick<Storage, 'getItem' | 'setItem'> | null = saved): Viewed {
+export function createViewedStore(
+  storage: Pick<Storage, 'getItem' | 'setItem'> | null = saved,
+  onMark: (target: DiffTarget, file: ChangedFile) => void = () => {},
+): Viewed {
   // Until the repository is known the marks are the list every repository shared before they were kept apart.
   let key = KEY
   const store = createStore(load(storage, key) ?? {})
@@ -71,11 +96,12 @@ export function createViewedStore(storage: Pick<Storage, 'getItem' | 'setItem'> 
     toggle(target, file) {
       const diff = targetKey(target)
       const own = mark(file)
+      const wasViewed = store.get()[diff]?.includes(own) ?? false
       store.set((prev) => {
-        const marks = (prev[diff] ?? []).filter((entry) => !entry.startsWith(`${file.path}@`))
-        const wasViewed = prev[diff]?.includes(own) ?? false
+        const marks = (prev[diff] ?? []).filter((entry) => readMark(entry).path !== file.path)
         return { ...prev, [diff]: wasViewed ? marks : [...marks, own] }
       })
+      if (!wasViewed) onMark(target, file)
     },
   }
 }

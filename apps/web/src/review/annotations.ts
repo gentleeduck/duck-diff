@@ -1,5 +1,5 @@
 import type { ChangedFile, GitHubReviewComment, PendingComment, ReviewComment } from '@duck-diff/protocol'
-import type { CodeViewDiffItem, DiffLineAnnotation } from '@pierre/diffs'
+import type { CodeViewDiffItem, DiffLineAnnotation, FileDiffMetadata } from '@pierre/diffs'
 import { isImage } from '../viewer/file-info'
 import { anchorComments, type Side } from './anchor'
 
@@ -56,6 +56,9 @@ export function createAnnotator() {
     opened: ReadonlySet<string> = new Set(),
     remote: readonly GitHubReviewComment[] = [],
     pending: readonly PendingComment[] = [],
+    // The full diff of each file whose item shows only what changed since its review. Notes are placed by it, and
+    // only those on the new side, whose line numbers both share.
+    full: ReadonlyMap<string, FileDiffMetadata> = new Map(),
   ): NoteItem[] => {
     const threads = githubThreads(remote)
     const images = new Map(files.filter((file) => file.binary && isImage(file.path)).map((file) => [file.path, file]))
@@ -67,7 +70,10 @@ export function createAnnotator() {
 
     return items.map((item) => {
       const path = item.fileDiff.name
-      const annotations: DiffLineAnnotation<Note>[] = anchorComments(byPath.get(path) ?? [], item.fileDiff).map(
+      const whole = full.get(path)
+      const shows = (old: boolean) => !whole || !old
+      const own = (byPath.get(path) ?? []).filter((comment) => shows(comment.side === 'deletions'))
+      const annotations: DiffLineAnnotation<Note>[] = anchorComments(own, whole ?? item.fileDiff).map(
         ({ comment, line, outdated }) => ({
           side: comment.side,
           lineNumber: line,
@@ -76,7 +82,7 @@ export function createAnnotator() {
       )
       for (const thread of threads.get(path) ?? []) {
         const [first] = thread
-        if (first?.line) {
+        if (first?.line && shows(first.side === 'LEFT')) {
           annotations.push({
             side: first.side === 'LEFT' ? 'deletions' : 'additions',
             lineNumber: first.line,
@@ -85,7 +91,7 @@ export function createAnnotator() {
         }
       }
       for (const [index, comment] of pending.entries()) {
-        if (comment.path !== path) continue
+        if (comment.path !== path || !shows(comment.side === 'LEFT')) continue
         annotations.push({
           side: comment.side === 'LEFT' ? 'deletions' : 'additions',
           lineNumber: comment.line,
@@ -95,7 +101,7 @@ export function createAnnotator() {
       const image = images.get(path)
       // Binary images have no lines, so their preview sits above the (empty) diff as a file-level note.
       if (image) annotations.unshift({ side: 'additions', lineNumber: 0, metadata: { kind: 'image', file: image } })
-      if (draft?.path === path) {
+      if (draft?.path === path && shows(draft.side === 'deletions')) {
         annotations.push({ side: draft.side, lineNumber: draft.line, metadata: { kind: 'draft', draft } })
       }
       // An explicit open beats both the viewed mark and the size rule that folds big files.

@@ -197,6 +197,34 @@ test('the status bar stays one line with a long branch name, during a merge too'
   expect(await footer.evaluate(leaks)).toBe(false)
 })
 
+test('a file changed since its review keeps its path and every button in a small window', async ({
+  page,
+  app,
+  repo,
+}) => {
+  const path = 'apps/marketplace-api/src/modules/file-objects/client/file-objects.controller.ts'
+  repo.write(path, 'one\n')
+  await page.setViewportSize({ width: 900, height: 700 })
+  await page.goto(app.url)
+  const header = page.getByRole('button', { name: new RegExp(`^(Hide|Show) ${path}$`) }).locator('..')
+  const kept = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
+  await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  await kept
+  repo.write(path, 'one\ntwo\n')
+  await expect(header.getByRole('button', { name: 'Show the full diff' })).toBeVisible()
+  for (const width of [900, 1100, 1440]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect
+      .poll(async () => {
+        const viewed = header.getByRole('checkbox', { name: 'Viewed' })
+        const name = header.getByRole('button', { name: path, exact: true })
+        const [row, last, text] = await Promise.all([header.boundingBox(), viewed.boundingBox(), name.boundingBox()])
+        return row && last && text && { inside: last.x + last.width <= row.x + row.width, path: text.width > 90 }
+      }, `at ${width}`)
+      .toEqual({ inside: true, path: true })
+  }
+})
+
 test('the compare bar always counts what changed, and the names beside it give way first', async ({
   page,
   app,

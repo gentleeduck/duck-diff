@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- A file edited after you marked it viewed shows only what changed since then, with Changed since review in its header,
+  a mark in the tree and a count beside the files viewed. Full diff (or Shift V) shows the whole diff and Only new goes
+  back; marking it viewed again starts over from that version. It works for the working tree, commits, ranges and pull
+  requests. The versions you viewed are kept in duck-diff's own folder, never in the repository.
+- A pull request file viewed on GitHub is no longer marked viewed again by itself when a new push changes it.
+- Lines opened between changes follow the file: they kept the text from before an edit until the page was reloaded.
+- A diff that breaks off while it loads keeps its error on screen, where the files read so far could cover it.
+- Edits in folders made several at a time, or brought back by switching branches, refresh the page like any other.
 - A diff with files of tens of megabytes (deleted generated bundles, say) opens without freezing the page: the
   stream is cut into files in one pass instead of going over a huge file again for every chunk, files with
   megabytes of patch start folded like ones with thousands of lines, and the list is laid out less often while
@@ -14,6 +22,9 @@
   and left to the sidebar and the commit panel when it is too narrow for even their icons.
 - The branch picker keeps each branch and tag name on one line, cut short with an ellipsis, where a long name broke
   over two.
+- The top bar always shows how many files and lines changed, where it hid them with room to spare. In a small window
+  the names being compared are cut short first, and the word files becomes an icon. The search box stays an icon until
+  the window is wide enough for it and the counts both.
 
 ## 0.7.5
 

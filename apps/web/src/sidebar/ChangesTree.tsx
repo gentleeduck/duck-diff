@@ -11,12 +11,14 @@ import { useKept } from '../lib/kept'
 import { useStore } from '../lib/store'
 import type { SessionState } from '../state/session'
 import type { Settings } from '../state/settings'
+import type { SinceState } from '../state/since-review'
 import { actionsFor } from '../viewer/actions'
 import { useWrites } from '../writes/WritesProvider'
 import { FileTree } from './FileTree'
 import { filterFiles, type TreeStatus } from './filters'
 import { HiddenNotice } from './HiddenNotice'
 import { HideFilter } from './HideFilter'
+import { SINCE_REVIEW } from './icons'
 import { StatusFilter } from './StatusFilter'
 import { FileMenu, FolderMenu } from './tree-menus'
 import { ViewedProgress } from './ViewedProgress'
@@ -27,9 +29,11 @@ const selectFailure = (state: SessionState) => (state.status === 'error' ? state
 const selectPatterns = (state: Settings) => state.hidePatterns
 const selectFolders = (folders: ReadonlySet<string>) => folders
 const selectTop = (path: string | null) => path
+const selectSince = (state: SinceState) => state.files
 
 export function ChangesTree() {
-  const { fileHistory, viewed, changesFolders, diffFile, diffTop } = useApp()
+  const { fileHistory, viewed, sinceReview, changesFolders, diffFile, diffTop } = useApp()
+  const since = useStore(sinceReview, selectSince)
   const folders = useStore(changesFolders, selectFolders)
   const { target } = useTarget()
   const kinds = useMemo(() => actionsFor(target), [target])
@@ -77,6 +81,7 @@ export function ChangesTree() {
           label="Changed files"
           paths={paths}
           fileFor={fileFor}
+          markFor={(path) => (since.has(path) ? SINCE_REVIEW : null)}
           selected={selected}
           onOpenFile={open}
           toggled={folders}

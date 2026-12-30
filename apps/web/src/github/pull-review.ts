@@ -51,6 +51,8 @@ export interface PullReview extends Store<PullReviewState> {
   submit(event: ReviewEvent, body: string): Promise<void>
   resolve(root: number, resolved: boolean): Promise<void>
   setViewed(path: string, viewed: boolean): Promise<void>
+  // True once for a file viewed on GitHub: the mark is for the content it had then, not for what is pushed later.
+  claimViewed(path: string): boolean
   toggleBatch(id: number): void
   commitSuggestions(ids: number[], message: string): Promise<void>
 }
@@ -106,6 +108,8 @@ export function createPullReview(
     } catch {}
   }
 
+  const claimed = new Set<string>()
+
   const read = async (number: number) => {
     const [{ reviewComments }, state] = await Promise.all([
       reads.pull(number),
@@ -124,6 +128,7 @@ export function createPullReview(
     ...store,
     async load(number) {
       if (number === store.get().number) return
+      claimed.clear()
       store.set({ number, ...EMPTY, pending: readPending(number) })
       if (number !== null) await read(number)
     },
@@ -152,6 +157,7 @@ export function createPullReview(
     async setViewed(path, viewed) {
       const { number } = store.get()
       if (number === null) return
+      claimed.add(path)
       await api.github.setViewed(number, path, viewed)
       store.set((prev) => {
         const next = new Set(prev.viewed)
@@ -159,6 +165,11 @@ export function createPullReview(
         else next.delete(path)
         return { ...prev, viewed: next }
       })
+    },
+    claimViewed(path) {
+      if (!store.get().viewed.has(path) || claimed.has(path)) return false
+      claimed.add(path)
+      return true
     },
     toggleBatch: (id) =>
       store.set((prev) => ({

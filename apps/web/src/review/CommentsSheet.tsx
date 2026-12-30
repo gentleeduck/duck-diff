@@ -35,7 +35,7 @@ const selectTarget = (state: ReviewsState) => state.target
 const fromDeleted = (count: number) => `${count} from ${count === 1 ? 'a deleted branch' : 'deleted branches'}`
 
 export function CommentsSheet() {
-  const { api, reviews, viewer, queries } = useApp()
+  const { api, reviews, viewer, queries, sinceReview } = useApp()
   const orphaned = useQuery(queries.git.reviewOverview()).data?.orphaned ?? []
   const branch = useGit().status?.branch ?? null
   const items = useSession(selectItems)
@@ -61,10 +61,14 @@ export function CommentsSheet() {
 
   const jump = (path: string, anchored: Anchored) => {
     setOpen(false)
-    viewer.current?.scrollTo(
-      anchored.outdated
-        ? { type: 'item', id: itemId(path), align: 'start' }
-        : { type: 'line', id: itemId(path), lineNumber: anchored.line, side: anchored.comment.side, align: 'center' },
+    if (!anchored.outdated) sinceReview.showLine(path, anchored.comment.side, anchored.line)
+    // Once the page has the file's full diff, when that is where the line is.
+    requestAnimationFrame(() =>
+      viewer.current?.scrollTo(
+        anchored.outdated
+          ? { type: 'item', id: itemId(path), align: 'start' }
+          : { type: 'line', id: itemId(path), lineNumber: anchored.line, side: anchored.comment.side, align: 'center' },
+      ),
     )
   }
 
