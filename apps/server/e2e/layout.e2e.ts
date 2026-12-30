@@ -197,6 +197,55 @@ test('the status bar stays one line with a long branch name, during a merge too'
   expect(await footer.evaluate(leaks)).toBe(false)
 })
 
+test('the compare bar always counts what changed, and the names beside it give way first', async ({
+  page,
+  app,
+  repo,
+}) => {
+  repo.commit('work in progress')
+  repo.git('branch', 'origin-dev')
+  repo.git('branch', LONG_BRANCH)
+  repo.git('checkout', '-q', '-b', 'someone/a-branch-name-that-fills-the-branch-menu')
+  for (let i = 0; i < 80; i++) repo.write(`src/f${i}.ts`, 'x\n'.repeat(212))
+  repo.commit('many files')
+  const bar = page.locator('header h1').locator('..')
+  const counts = bar.locator('p')
+  // The least width of each part in view, in order, and whether one is cut off or drawn over the next.
+  const parts = () =>
+    bar.evaluate((element) => {
+      const end = element.getBoundingClientRect().right
+      const boxes = [...element.querySelectorAll('h1 button, button[aria-label="Show every file"], p')].map((part) =>
+        part.getBoundingClientRect(),
+      )
+      return {
+        names: Math.min(...boxes.slice(0, 2).map((box) => box.width)) >= 48,
+        apart: boxes.every((box, i) => box.width > 0 && box.right <= (boxes[i + 1]?.left ?? end + 1)),
+      }
+    })
+  const open = (target: object) => page.goto(`${app.url}&target=${encodeURIComponent(JSON.stringify(target))}`)
+
+  await open({ kind: 'local', base: 'origin-dev' })
+  for (const width of [800, 900, 1088, 1200, 1280, 1400, 1500, 1640, 1920]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(counts, `at ${width}`).toBeVisible()
+    await expect(counts).toContainText('+16960')
+    await expect.poll(parts, `at ${width}`).toEqual({ names: true, apart: true })
+    // Names of an everyday length read in full on all but a small window.
+    if (width < 1088) continue
+    for (const name of ['origin-dev', 'working tree']) {
+      expect(await bar.getByText(name, { exact: true }).evaluate(fits), `${name} at ${width}`).toBe(true)
+    }
+  }
+
+  await open({ kind: 'range', from: LONG_BRANCH, to: 'HEAD', mode: 'two-dot', path: 'src/f1.ts' })
+  await expect(bar.getByRole('button', { name: 'Show every file' })).toBeVisible()
+  for (const width of [800, 900, 1200, 1400]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(counts, `at ${width}`).toBeVisible()
+    await expect.poll(async () => (await parts()).apart, `with a path at ${width}`).toBe(true)
+  }
+})
+
 test('the commit panel keeps its close button and its details inside a narrow window', async ({ page, app, repo }) => {
   repo.commit('work in progress')
   await page.setViewportSize({ width: 900, height: 700 })

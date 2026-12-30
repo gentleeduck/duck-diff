@@ -99,17 +99,21 @@ function Screen() {
   useShortcuts({ palette: () => setPalette(true), shortcuts: () => setHelp(true) })
   const live = useLiveRefresh()
   useDesktopNotices()
+  // Words only once the compare bar beside it has room for its names and counts.
   const search = (
     <Button
       size="sm"
       variant="outline"
-      className="size-7 shrink-0 justify-start gap-2 px-0! text-muted-foreground @max-6xl/top:justify-center @6xl/top:w-48 @6xl/top:ps-2! @6xl/top:pe-1! @7xl/top:w-80"
+      className="size-7 shrink-0 justify-start gap-2 px-0! text-muted-foreground @max-[90rem]/top:justify-center @min-[90rem]/top:w-48 @min-[90rem]/top:ps-2! @min-[90rem]/top:pe-1! @min-[100rem]/top:w-80"
       aria-label="Search files and actions"
       title={`Search files and actions (${formatForDisplay('mod+p')})`}
       onClick={() => setPalette(true)}>
       <Search />
-      <span className="hidden min-w-0 flex-1 truncate text-start @6xl/top:inline">Search or jump to...</span>
-      <Kbd className="ms-auto hidden h-[1.125rem] px-1 text-[0.8em] leading-none @6xl/top:inline-flex" keys="mod+p" />
+      <span className="hidden min-w-0 flex-1 truncate text-start @min-[90rem]/top:inline">Search or jump to...</span>
+      <Kbd
+        className="ms-auto hidden h-[1.125rem] px-1 text-[0.8em] leading-none @min-[90rem]/top:inline-flex"
+        keys="mod+p"
+      />
     </Button>
   )
   const screens: Record<View, { top: ReactNode; side: ReactNode | null; label: string }> = {
