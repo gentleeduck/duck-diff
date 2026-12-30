@@ -44,8 +44,9 @@ describe('runGit', () => {
 
   it('waits as long as git keeps printing, however long that takes', async () => {
     repo = createRepo()
-    const ticks = 'for i in 1 2 3 4 5 6; do echo tick; sleep 0.05; done'
-    const out = await runGit(['-c', `alias.ticks=!${ticks}`, 'ticks'], { cwd: repo.path, timeoutMs: 150 })
+    // The limit also covers git starting up, which takes a busy CI machine a few hundred ms.
+    const ticks = 'for i in 1 2 3 4 5 6; do echo tick; sleep 0.3; done'
+    const out = await runGit(['-c', `alias.ticks=!${ticks}`, 'ticks'], { cwd: repo.path, timeoutMs: 1500 })
     expect(out.trim().split('\n')).toHaveLength(6)
   })
 
