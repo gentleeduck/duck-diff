@@ -107,7 +107,7 @@ export function ChangesTree() {
                 onOpen={() => open(row.path)}
                 onHistory={() => fileHistory.set(row.path)}
                 onEditor={() => void openInEditor(row.path)}
-                onViewed={file ? () => viewed.toggle(target, file) : undefined}
+                onViewed={file ? () => viewed.toggle(target, sinceReview.onScreen(file)) : undefined}
                 writes={file && file.status !== 'conflicted' ? kinds : []}
                 onWrite={(kind) => file && void writes.perform(kind, file)}
               />

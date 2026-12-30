@@ -33,8 +33,9 @@ describe('/api/reviewed', () => {
     const to = await shaOf('a.txt')
     const unknown = { path: 'a.txt', from: 'f'.repeat(40), to }
     const response = await post('/api/reviewed/since', { target, files: [{ path: 'a.txt', from, to }, unknown] })
-    const [since, none] = (await response.json()) as ({ patch: string; old: string } | null)[]
+    const [since, none] = (await response.json()) as ({ patch: string; old: string; to: string } | null)[]
     expect(since?.old).toBe('one\ntwo\n')
+    expect(since?.to).toBe(to)
     expect(since?.patch).toContain('+three')
     expect(since?.patch).not.toContain('+two')
     expect(none).toBeNull()

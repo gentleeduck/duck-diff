@@ -1,5 +1,6 @@
-import { lstat, mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { chmod, lstat, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { hashWorkTreeFiles } from './files'
 import { duckHome } from './home'
 import { PATCH_FLAGS } from './patch'
 import { runGit, runGitBytes } from './run'
@@ -41,6 +42,8 @@ export async function keepReviewed(
 ): Promise<boolean> {
   const store = storeFor(repo, home)
   await mkdir(store, { recursive: true })
+  // Git writes its objects readable by all, and the file kept may not have been.
+  await chmod(store, 0o700)
   const env = { GIT_OBJECT_DIRECTORY: store }
   let kept: string
   if (readsWorkTree(target)) {
@@ -60,6 +63,8 @@ export interface SinceReviewed {
   patch: string
   // The whole file as it was reviewed, the old side of the patch.
   old: string
+  // The version the patch goes up to: a working file may have changed since the one asked for.
+  to: string
 }
 
 // What changed in a file after it was reviewed; null when that version is gone or is not text.
@@ -74,8 +79,12 @@ export async function diffSinceReviewed(
   if (type.trim() !== 'blob') return null
   const old = await runGitBytes(['cat-file', 'blob', file.from], options)
   if (old.length > MAX_BYTES || old.subarray(0, 8000).includes(0)) return null
-  const sides = readsWorkTree(target) ? [file.from, '--', `:(literal)${file.path}`] : [file.from, file.to]
+  const worktree = readsWorkTree(target)
+  const version = async () => (worktree ? (await hashWorkTreeFiles(repo, [file.path])).get(file.path) : file.to)
+  const to = await version()
+  const sides = worktree ? [file.from, '--', `:(literal)${file.path}`] : [file.from, file.to]
   const patch = await runGit(['diff', ...PATCH_FLAGS, ...sides], options)
-  // No hunk: the file turned binary.
-  return patch.includes('\n@@ ') ? { patch, old: old.toString('utf8') } : null
+  // No hunk: the file turned binary. Written to meanwhile, there is no telling which version git read.
+  if (!to || !patch.includes('\n@@ ') || (await version()) !== to) return null
+  return { patch, old: old.toString('utf8'), to }
 }

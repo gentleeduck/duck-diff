@@ -108,6 +108,20 @@ describe('createAnnotator', () => {
     ])
   })
 
+  it('keeps a comment on a line only the new changes show', () => {
+    const annotate = createAnnotator()
+    const since = toDiffItem(
+      PATCH.replace('@@ -1,2 +1,2 @@\n one\n-two\n+TWO', '@@ -40 +40 @@\n-reviewed\n+back to base'),
+    )
+    if (!since) throw new Error('no item')
+    const own = { ...comment, line: 40, lineHash: lineHash('back to base') }
+    const full = new Map([['a.ts', item.fileDiff]])
+    const [annotated] = annotate([since], [own], null, new Set(), [], new Set(), [], [], full)
+    expect(annotated?.annotations).toEqual([
+      { side: 'additions', lineNumber: 40, metadata: { kind: 'comment', comment: own, outdated: false } },
+    ])
+  })
+
   it('collapses folded files and opens them again', () => {
     const annotate = createAnnotator()
     const folded = annotate([item], [], null, new Set(['a.ts']))

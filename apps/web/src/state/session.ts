@@ -86,6 +86,10 @@ export function readSeed(): Seed | null {
   }
 }
 
+// The files of the comparison shown, or null while it opens and the list is still that of the one before it.
+export const ownFiles = ({ status, streaming, files }: SessionState): ChangedFile[] | null =>
+  status === 'loading' && !streaming ? null : files
+
 export function createSession(api: Api, initial: DiffTarget, seed: Seed | null = null): Session {
   const store = createStore<SessionState>({
     target: initial,
@@ -177,7 +181,7 @@ export function createSession(api: Api, initial: DiffTarget, seed: Seed | null =
       // Seen before: shown at once, then refreshed quietly unless it cannot have changed.
       store.set((prev) => ({ ...prev, target, ...memory, status: 'ready', error: null, streaming: false }))
       if (fixed(target)) return
-    } else store.set((prev) => ({ ...prev, target, status: 'loading', error: null }))
+    } else store.set((prev) => ({ ...prev, target, status: 'loading', error: null, streaming: false }))
     try {
       // A quiet refresh swaps the new diff in once at the end instead of growing it file by file.
       const partial = memory

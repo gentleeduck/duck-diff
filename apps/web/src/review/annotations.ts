@@ -56,8 +56,8 @@ export function createAnnotator() {
     opened: ReadonlySet<string> = new Set(),
     remote: readonly GitHubReviewComment[] = [],
     pending: readonly PendingComment[] = [],
-    // The full diff of each file whose item shows only what changed since its review. Notes are placed by it, and
-    // only those on the new side, whose line numbers both share.
+    // The full diff of each file whose item shows only what changed since its review. Notes are placed by both, and
+    // only those on the new side, whose line numbers they share.
     full: ReadonlyMap<string, FileDiffMetadata> = new Map(),
   ): NoteItem[] => {
     const threads = githubThreads(remote)
@@ -73,7 +73,7 @@ export function createAnnotator() {
       const whole = full.get(path)
       const shows = (old: boolean) => !whole || !old
       const own = (byPath.get(path) ?? []).filter((comment) => shows(comment.side === 'deletions'))
-      const annotations: DiffLineAnnotation<Note>[] = anchorComments(own, whole ?? item.fileDiff).map(
+      const annotations: DiffLineAnnotation<Note>[] = anchorComments(own, item.fileDiff, ...(whole ? [whole] : [])).map(
         ({ comment, line, outdated }) => ({
           side: comment.side,
           lineNumber: line,

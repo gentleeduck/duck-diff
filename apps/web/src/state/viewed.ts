@@ -10,6 +10,8 @@ export type ViewedState = Record<string, string[]>
 
 export interface Viewed extends Store<ViewedState> {
   toggle(target: DiffTarget, file: ChangedFile): void
+  // Told of each file as it is marked here, not of marks read back or made in another window.
+  onMark(listener: (target: DiffTarget, file: ChangedFile) => void): void
   // Moves to the repository's own marks once the page knows which one it shows.
   restore(repo: string): void
 }
@@ -56,10 +58,8 @@ function load(storage: Pick<Storage, 'getItem'> | null, key: string): ViewedStat
   }
 }
 
-export function createViewedStore(
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null = saved,
-  onMark: (target: DiffTarget, file: ChangedFile) => void = () => {},
-): Viewed {
+export function createViewedStore(storage: Pick<Storage, 'getItem' | 'setItem'> | null = saved): Viewed {
+  const marked = new Set<(target: DiffTarget, file: ChangedFile) => void>()
   // Until the repository is known the marks are the list every repository shared before they were kept apart.
   let key = KEY
   const store = createStore(load(storage, key) ?? {})
@@ -97,11 +97,13 @@ export function createViewedStore(
       const diff = targetKey(target)
       const own = mark(file)
       const wasViewed = store.get()[diff]?.includes(own) ?? false
+      // Before the mark itself, so what compares with this version knows it is being kept.
+      if (!wasViewed) for (const listener of marked) listener(target, file)
       store.set((prev) => {
         const marks = (prev[diff] ?? []).filter((entry) => readMark(entry).path !== file.path)
         return { ...prev, [diff]: wasViewed ? marks : [...marks, own] }
       })
-      if (!wasViewed) onMark(target, file)
     },
+    onMark: (listener) => void marked.add(listener),
   }
 }

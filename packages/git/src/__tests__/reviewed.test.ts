@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DiffTarget } from '@duck-diff/protocol'
@@ -67,6 +67,33 @@ describe('reviewed versions', () => {
     )
     expect(since?.patch).toContain('+four')
     expect(since?.patch).not.toContain('+TWO')
+  })
+
+  it('says which version it read when the file changed after it was listed', async () => {
+    repo.write('a.ts', 'reviewed\n')
+    const from = await shaOf('a.ts')
+    await keepReviewed(repo.path, LOCAL, { path: 'a.ts', sha: from }, home)
+    repo.write('a.ts', 'listed\n')
+    const listed = await shaOf('a.ts')
+    repo.write('a.ts', 'newer\n')
+    const newer = await shaOf('a.ts')
+    const since = await diffSinceReviewed(repo.path, LOCAL, { path: 'a.ts', from, to: listed }, home)
+    expect(since?.patch).toContain('+newer')
+    expect(since?.to).toBe(newer)
+  })
+
+  it('lets nobody else read what it keeps, even in a folder made before', async () => {
+    const sha = await shaOf('a.ts')
+    const keep = async () => {
+      repo.write('a.ts', 'private\n')
+      await keepReviewed(repo.path, LOCAL, { path: 'a.ts', sha }, home)
+    }
+    await keep()
+    const store = join(home, readdirSync(home)[0] ?? '', 'reviewed')
+    expect(statSync(store).mode & 0o777).toBe(0o700)
+    chmodSync(store, 0o755)
+    await keep()
+    expect(statSync(store).mode & 0o777).toBe(0o700)
   })
 
   it('does not keep a file that changed after it was shown, nor a link', async () => {

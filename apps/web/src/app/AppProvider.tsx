@@ -10,7 +10,7 @@ import { createGraph, type Graph } from '../graph/store'
 import { type Api, createApi } from '../lib/api'
 import { createPageHistory } from '../lib/history'
 import { whenIdle } from '../lib/idle'
-import { onServer, saved } from '../lib/saved'
+import { onServer } from '../lib/saved'
 import { createStore, type Store } from '../lib/store'
 import { readToolId, type ToolState } from '../lib/tool'
 import { saveTokens } from '../live/saveTokens'
@@ -101,9 +101,7 @@ function AppState({ api, children }: { api?: Api; children: ReactNode }) {
     if (seed?.tokens) highlighter.prime(seed.tokens)
     const session = createSession(client, target, seed)
     const queries = { gh: githubQueries(client), git: gitQueries(client) }
-    const viewed = createViewedStore(saved, (target, { path, newSha, binary, submodule }) => {
-      if (newSha && !binary && !submodule) client.keepReviewed(target, path, newSha).catch(() => {})
-    })
+    const viewed = createViewedStore()
     const value = {
       api: client,
       session,

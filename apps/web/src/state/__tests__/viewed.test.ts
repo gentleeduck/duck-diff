@@ -88,9 +88,8 @@ describe('viewed files', () => {
 
   it('hands over each file as it is marked, not as it is unmarked', () => {
     const marked: string[] = []
-    const viewed = createViewedStore(memory(), (target, { path, newSha }) =>
-      marked.push(`${target.kind} ${path} ${newSha}`),
-    )
+    const viewed = createViewedStore(memory())
+    viewed.onMark((target, { path, newSha }) => marked.push(`${target.kind} ${path} ${newSha}`))
     viewed.toggle(UNSTAGED, file('a.ts', 'n1'))
     viewed.toggle(UNSTAGED, file('a.ts', 'n1'))
     viewed.toggle(UNSTAGED, file('a.ts', 'n2'))

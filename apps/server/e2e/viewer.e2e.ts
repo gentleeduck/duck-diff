@@ -249,7 +249,9 @@ test('a file edited after it was viewed shows only what is new, and its full dif
   await expect(main).not.toContainText('line5 = "reviewed"')
 
   // Viewed again, the next edit is compared with this version.
+  const keptAgain = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
   await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  await keptAgain
   await expect(page.getByRole('button', { name: 'Show long.ts' })).toBeVisible()
   repo.write('long.ts', numbered({ ...edited, 20: 'export const line20 = "newer"' }))
   await expect(main).toContainText('line20 = "newer"')

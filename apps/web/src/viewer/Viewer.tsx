@@ -31,7 +31,7 @@ import { createAnnotator, type Note, type NoteItem } from '../review/annotations
 import { ReviewNote } from '../review/ReviewNote'
 import type { ReviewsState } from '../review/reviews'
 import { HiddenNotice } from '../sidebar/HiddenNotice'
-import type { SessionState } from '../state/session'
+import { ownFiles, type SessionState } from '../state/session'
 import type { Settings } from '../state/settings'
 import { type SinceState, shownSince, withSince } from '../state/since-review'
 import { type ViewedState, viewedPaths } from '../state/viewed'
@@ -200,12 +200,13 @@ export default function Viewer() {
 
   // Files already viewed on GitHub start viewed here.
   const githubViewed = useStore(pullReview, selectGitHubViewed)
+  const listed = useSession(ownFiles)
   useEffect(() => {
-    if (pull === null || githubViewed.size === 0) return
-    const local = viewedPaths(viewed.get(), target, files)
-    for (const file of files)
+    if (pull === null || githubViewed.size === 0 || !listed) return
+    const local = viewedPaths(viewed.get(), target, listed)
+    for (const file of listed)
       if (pullReview.claimViewed(file.path) && !local.has(file.path)) viewed.toggle(target, file)
-  }, [pull, pullReview, githubViewed, files, target, viewed])
+  }, [pull, pullReview, githubViewed, listed, target, viewed])
   const viewedState = useStore(viewed, selectViewed)
   const settings = useSettings(selectSettings)
   const writes = useWrites()
@@ -710,7 +711,8 @@ export default function Viewer() {
               onViewed={() => {
                 if (!file) return
                 const nowViewed = !viewedPaths(viewed.get(), target, files).has(file.path)
-                viewed.toggle(target, file)
+                const seen = sinceReview.onScreen(file)
+                viewed.toggle(target, seen)
                 // Marking viewed folds the file and unmarking opens it, whatever the chevron did before.
                 setToggled((prev) => {
                   if (!prev.has(path)) return prev
@@ -719,7 +721,8 @@ export default function Viewer() {
                   return next
                 })
                 // On a pull request the mark is GitHub's too, so it shows on github.com and comes back next time.
-                if (pull !== null) pullReview.setViewed(file.path, nowViewed).catch(() => {})
+                // GitHub only marks the latest version, so one seen before that is marked here alone.
+                if (pull !== null && seen === file) pullReview.setViewed(file.path, nowViewed).catch(() => {})
                 if (nowViewed) reveal()
               }}
               onHistory={() => fileHistory.set(path)}

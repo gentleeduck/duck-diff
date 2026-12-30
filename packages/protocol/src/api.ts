@@ -193,8 +193,11 @@ export const SinceReviewedRequestSchema = z.object({
     .max(SINCE_REVIEWED_MAX),
 })
 export type SinceReviewedFile = z.infer<typeof SinceReviewedRequestSchema>['files'][number]
-// What each file changed after it was reviewed and its whole text as reviewed; null when that version is not kept.
-export const SinceReviewedSchema = z.array(z.object({ patch: z.string(), old: z.string() }).nullable())
+// What each file changed after it was reviewed, its whole text as reviewed, and the version the patch goes up to;
+// null when the reviewed version is not kept.
+export const SinceReviewedSchema = z.array(
+  z.object({ patch: z.string(), old: z.string(), to: ObjectIdSchema }).nullable(),
+)
 export type SinceReviewed = z.infer<typeof SinceReviewedSchema>
 
 export const ResolveSchema = z.object({ path: RepoPathSchema, side: z.enum(['ours', 'theirs']) })

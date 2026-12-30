@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FILES, fakeApi, PATCH } from '../../test/fake-api'
-import { createSession } from '../session'
+import { createSession, ownFiles } from '../session'
 
 describe('session', () => {
   it('draws the diff that came with the page before asking for anything', () => {
@@ -60,6 +60,33 @@ describe('session', () => {
     expect(session.get().files.length).toBe(2)
     await session.load({ kind: 'staged' })
     expect(session.get()).toMatchObject({ status: 'error', files: [], items: [] })
+  })
+
+  it('has no files of its own while a comparison opens, even over one still streaming', async () => {
+    let answer: (files: typeof FILES) => void = () => {}
+    const session = createSession(
+      fakeApi({
+        files: async (target) =>
+          target.kind === 'staged' ? new Promise<typeof FILES>((resolve) => (answer = resolve)) : FILES,
+        diff: async (target) =>
+          target.kind === 'staged'
+            ? (new Response(PATCH).body as ReadableStream<Uint8Array>)
+            : new ReadableStream<Uint8Array>({
+                start: (controller) => controller.enqueue(new TextEncoder().encode(PATCH)),
+              }),
+      }),
+      { kind: 'local' },
+    )
+    void session.load({ kind: 'local' })
+    await expect.poll(() => session.get().streaming).toBe(true)
+    expect(ownFiles(session.get())).toBe(FILES)
+    const opening = session.load({ kind: 'staged' })
+    expect(session.get().files).toBe(FILES)
+    expect(ownFiles(session.get())).toBeNull()
+    const staged = FILES.slice(0, 1)
+    answer(staged)
+    await opening
+    expect(ownFiles(session.get())).toBe(staged)
   })
 
   it('drops a load that a newer load replaced', async () => {

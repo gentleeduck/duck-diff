@@ -181,7 +181,7 @@ export function useShortcuts(handlers: ShortcutHandlers) {
         const at = current()
         if (!at?.file) return
         const marking = !viewedPaths(viewed.get(), at.target, [at.file]).has(at.file.path)
-        viewed.toggle(at.target, at.file)
+        viewed.toggle(at.target, sinceReview.onScreen(at.file))
         if (marking) requestAnimationFrame(() => viewer.current?.reveal(at.item.id))
       },
       'since-review': () => {
