@@ -11,7 +11,7 @@ import { isImage } from '../viewer/file-info'
 // can hold megabytes in a few thousand lines, so size counts as well as lines.
 const COLLAPSE_LINES = 5000
 const COLLAPSE_CHARS = 1 << 20
-function shouldCollapse(file: ChangedFile, text: string): boolean {
+export function shouldCollapse(file: ChangedFile, text: string): boolean {
   // Images stay open: their preview is the useful part.
   if (file.binary) return !isImage(file.path)
   return (
@@ -130,19 +130,23 @@ export function createSession(api: Api, initial: DiffTarget, seed: Seed | null =
       wait = Math.min(wait * 2, 1000)
       if (!signal.aborted) onPartial?.(files, [...items])
     }
-    await readPatchStream(
-      await diffBody,
-      (text) => {
-        const item = itemFor(text, byPath, previous)
-        if (!item) return
-        items.push(item)
-        if (!onPartial) return
-        if (items.length === 1) flush()
-        else flushTimer ??= setTimeout(flush, wait)
-      },
-      signal,
-    )
-    if (flushTimer) clearTimeout(flushTimer)
+    try {
+      await readPatchStream(
+        await diffBody,
+        (text) => {
+          const item = itemFor(text, byPath, previous)
+          if (!item) return
+          items.push(item)
+          if (!onPartial) return
+          if (items.length === 1) flush()
+          else flushTimer ??= setTimeout(flush, wait)
+        },
+        signal,
+      )
+    } finally {
+      // Also when the stream breaks: a batch still waiting would put its files back over the error.
+      if (flushTimer) clearTimeout(flushTimer)
+    }
     if (signal.aborted) return null
     const value = { files, items, loadedAt: Date.now() }
     keep(target, value)

@@ -111,6 +111,30 @@ describe('session', () => {
     expect(session.get().items.map((i) => i.id)).toEqual(['diff:a.ts', 'diff:b.ts'])
     expect(seen.some((count) => count === 1)).toBe(true)
   })
+  it('leaves the error alone when the stream breaks with a batch of files still waiting', async () => {
+    const encoder = new TextEncoder()
+    let sent = false
+    const session = createSession(
+      fakeApi({
+        diff: async () =>
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent) return controller.error(new Error('cut off'))
+              sent = true
+              // The third header lets the second file through, which waits for the next batch.
+              controller.enqueue(encoder.encode(`${PATCH}diff --git a/c.ts b/c.ts\n`))
+            },
+          }),
+      }),
+      { kind: 'local' },
+    )
+    await session.load({ kind: 'local' })
+    const failed = session.get()
+    expect(failed).toMatchObject({ status: 'error', error: 'cut off' })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(session.get()).toBe(failed)
+  })
+
   it('publishes a long stream in a few growing batches, not every file again each 50 ms', async () => {
     const encoder = new TextEncoder()
     const file = (i: number) =>
