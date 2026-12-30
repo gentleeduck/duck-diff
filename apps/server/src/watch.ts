@@ -1,5 +1,5 @@
 import { type FSWatcher, statSync, watch } from 'node:fs'
-import { readdir, stat } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runGit } from '@duck-diff/git'
 import type { ChangeReason } from '@duck-diff/protocol'
@@ -84,7 +84,7 @@ export function watchRepo(repo: string, onChange: (reason: RepoChange) => void, 
         const relative = folder === '.' ? filename.toString() : `${folder}/${filename}`
         report(relative)
         // A folder created after start-up gets its own watcher unless git ignores it.
-        if (event === 'rename' && !relative.startsWith('.git')) void follow(relative)
+        if (event === 'rename') void follow(relative)
       })
       watcher.on('error', () => {
         watcher.close()
@@ -97,7 +97,10 @@ export function watchRepo(repo: string, onChange: (reason: RepoChange) => void, 
   }
 
   const follow = async (relative: string) => {
-    const info = await stat(join(repo, relative)).catch(() => null)
+    // This repository's .git has watchers of its own, and one inside it is another's business.
+    if (relative.split(/[\\/]/).includes('.git')) return
+    // A link is not followed: git records where it points and never looks past it.
+    const info = await lstat(join(repo, relative)).catch(() => null)
     const known = watchers.get(relative)
     if (known && (!info || known.id !== identity(info))) drop(relative)
     if (!info?.isDirectory() || watchers.has(relative) || (await isIgnored(repo, relative))) return

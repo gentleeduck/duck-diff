@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createRepo, type TestRepo } from '@duck-diff/testing'
 import { classifyPath, watchedFolders, watchRepo } from '../watch'
 
@@ -132,6 +135,48 @@ describe('watchRepo', () => {
     const end = Date.now() + 3000
     while (!reasons.length && Date.now() < end) await Bun.sleep(20)
     expect(reasons).toContain('worktree')
+  })
+
+  it('stays out of the .git of a repository made inside this one', async () => {
+    repo = createRepo()
+    repo.commit('base')
+    const reasons: string[] = []
+    const watching = watchRepo(repo.path, (reason) => reasons.push(reason), 50)
+    stop = watching
+    await watching.ready
+    mkdirSync(join(repo.path, 'nested'))
+    await Bun.sleep(300)
+    repo.git('init', '-q', 'nested')
+    await Bun.sleep(500)
+    reasons.length = 0
+    repo.write('nested/.git/objects/info/probe', '1\n')
+    await Bun.sleep(300)
+    expect(reasons).toEqual([])
+  })
+
+  it('does not follow links to folders, nor one that took the place of a folder', async () => {
+    repo = createRepo()
+    repo.write('src/deep/a.ts', '1\n')
+    repo.commit('base')
+    const outside = mkdtempSync(join(tmpdir(), 'duck-diff-outside-'))
+    try {
+      mkdirSync(join(outside, 'out/pkg'), { recursive: true })
+      const reasons: string[] = []
+      const watching = watchRepo(repo.path, (reason) => reasons.push(reason), 50)
+      stop = watching
+      await watching.ready
+      symlinkSync(outside, join(repo.path, 'link'))
+      renameSync(join(repo.path, 'src'), join(outside, 'src'))
+      symlinkSync(join(outside, 'src'), join(repo.path, 'src'))
+      await Bun.sleep(500)
+      reasons.length = 0
+      writeFileSync(join(outside, 'out/pkg/made.js'), '1\n')
+      writeFileSync(join(outside, 'src/deep/a.ts'), '2\n')
+      await Bun.sleep(300)
+      expect(reasons).toEqual([])
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
   })
 
   it('reports edits in a folder that a branch switch took away and brought back', async () => {
