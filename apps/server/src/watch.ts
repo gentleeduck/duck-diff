@@ -1,5 +1,5 @@
-import { type FSWatcher, watch } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { type FSWatcher, statSync, watch } from 'node:fs'
+import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { runGit } from '@duck-diff/git'
 import type { ChangeReason } from '@duck-diff/protocol'
@@ -45,11 +45,14 @@ async function isIgnored(repo: string, folder: string): Promise<boolean> {
   return out.trim() !== ''
 }
 
+// Tells a folder from another made later in its place, which its watcher knows nothing of.
+const identity = (info: { ino: number; birthtimeMs: number }) => `${info.ino}:${info.birthtimeMs}`
+
 export function watchRepo(repo: string, onChange: (reason: RepoChange) => void, debounceMs = 150): RepoWatch {
   let pending: RepoChange | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let closed = false
-  const watchers = new Map<string, FSWatcher>()
+  const watchers = new Map<string, { watcher: FSWatcher; id: string }>()
 
   const report = (relative: string) => {
     const reason = classifyPath(relative)
@@ -64,9 +67,18 @@ export function watchRepo(repo: string, onChange: (reason: RepoChange) => void, 
     }, debounceMs)
   }
 
+  const drop = (folder: string) => {
+    for (const [path, { watcher }] of watchers) {
+      if (path !== folder && !path.startsWith(`${folder}/`)) continue
+      watcher.close()
+      watchers.delete(path)
+    }
+  }
+
   const add = (folder: string, recursive = false) => {
     if (closed || watchers.has(folder)) return
     try {
+      const id = identity(statSync(join(repo, folder)))
       const watcher = watch(join(repo, folder), { recursive }, (event, filename) => {
         if (!filename) return
         const relative = folder === '.' ? filename.toString() : `${folder}/${filename}`
@@ -76,20 +88,27 @@ export function watchRepo(repo: string, onChange: (reason: RepoChange) => void, 
       })
       watcher.on('error', () => {
         watcher.close()
-        watchers.delete(folder)
+        if (watchers.get(folder)?.watcher === watcher) watchers.delete(folder)
       })
-      watchers.set(folder, watcher)
+      watchers.set(folder, { watcher, id })
     } catch {
       // The folder went away between listing and watching; nothing to watch.
     }
   }
 
   const follow = async (relative: string) => {
-    const isFolder = await stat(join(repo, relative)).then(
-      (info) => info.isDirectory(),
-      () => false,
-    )
-    if (isFolder && !(await isIgnored(repo, relative))) add(relative)
+    const info = await stat(join(repo, relative)).catch(() => null)
+    const known = watchers.get(relative)
+    if (known && (!info || known.id !== identity(info))) drop(relative)
+    if (!info?.isDirectory() || watchers.has(relative) || (await isIgnored(repo, relative))) return
+    add(relative)
+    // Folders made inside it before that watcher (mkdir -p, a checkout) were announced to no one.
+    const inside = await readdir(join(repo, relative), { withFileTypes: true }).catch(() => [])
+    // Another repository's folders are its own; git answers nothing here about what it ignores.
+    if (!inside.some((entry) => entry.name === '.git'))
+      for (const entry of inside) if (entry.isDirectory()) await follow(`${relative}/${entry.name}`)
+    // Neither were files written since the change that led here was reported.
+    report(relative)
   }
 
   add('.git')
@@ -105,7 +124,7 @@ export function watchRepo(repo: string, onChange: (reason: RepoChange) => void, 
     () => {
       closed = true
       if (timer) clearTimeout(timer)
-      for (const watcher of watchers.values()) watcher.close()
+      for (const { watcher } of watchers.values()) watcher.close()
       watchers.clear()
     },
     { ready },

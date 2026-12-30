@@ -113,6 +113,53 @@ describe('watchRepo', () => {
     expect(reasons).toContain('worktree')
   })
 
+  it('reports edits deep in folders made all at once', async () => {
+    repo = createRepo()
+    repo.write('.gitignore', 'out/\n')
+    repo.commit('base')
+    const reasons: string[] = []
+    const watching = watchRepo(repo.path, (reason) => reasons.push(reason), 50)
+    stop = watching
+    await watching.ready
+    repo.write('a/b/c/new.ts', '1\n')
+    repo.write('a/b/out/made.js', '1\n')
+    await Bun.sleep(500)
+    reasons.length = 0
+    repo.write('a/b/out/made.js', '2\n')
+    await Bun.sleep(300)
+    expect(reasons).toEqual([])
+    repo.write('a/b/c/new.ts', '2\n')
+    const end = Date.now() + 3000
+    while (!reasons.length && Date.now() < end) await Bun.sleep(20)
+    expect(reasons).toContain('worktree')
+  })
+
+  it('reports edits in a folder that a branch switch took away and brought back', async () => {
+    repo = createRepo()
+    repo.write('src/deep/a.ts', '1\n')
+    repo.commit('base')
+    repo.git('switch', '-q', '-c', 'without')
+    repo.git('rm', '-q', '-r', 'src')
+    repo.commit('no src')
+    repo.git('switch', '-q', 'main')
+    const reasons: string[] = []
+    const watching = watchRepo(repo.path, (reason) => reasons.push(reason), 50)
+    stop = watching
+    await watching.ready
+    for (const gone of [0, 300]) {
+      repo.git('switch', '-q', 'without')
+      await Bun.sleep(gone)
+      repo.git('switch', '-q', 'main')
+      await Bun.sleep(500)
+      reasons.length = 0
+      repo.write('src/deep/a.ts', `${gone}\n`)
+      const end = Date.now() + 2000
+      while (!reasons.length && Date.now() < end) await Bun.sleep(20)
+      expect(reasons, `gone for ${gone} ms`).toContain('worktree')
+      repo.git('checkout', '-q', '.')
+    }
+  })
+
   it('lists only the folders git can see', async () => {
     repo = createRepo()
     repo.write('.gitignore', 'node_modules/\n')
