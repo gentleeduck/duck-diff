@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FILES, fakeApi, PATCH } from '../../test/fake-api'
 import { createSession, ownFiles } from '../session'
 
 describe('session', () => {
+  afterEach(() => void vi.useRealTimers())
+
   it('draws the diff that came with the page before asking for anything', () => {
     let asked = 0
     const api = fakeApi({
@@ -163,6 +165,7 @@ describe('session', () => {
   })
 
   it('publishes a long stream in a few growing batches, not every file again each 50 ms', async () => {
+    vi.useFakeTimers()
     const encoder = new TextEncoder()
     const file = (i: number) =>
       `diff --git a/f${i}.ts b/f${i}.ts\nindex 1..2 100644\n--- a/f${i}.ts\n+++ b/f${i}.ts\n@@ -1 +1 @@\n-a\n+b\n`
@@ -180,7 +183,9 @@ describe('session', () => {
     session.subscribe(() => {
       if (session.get().streaming) published.push(session.get().items.length)
     })
-    await session.load({ kind: 'local' })
+    const loading = session.load({ kind: 'local' })
+    await vi.advanceTimersByTimeAsync(2000)
+    await loading
     expect(session.get().items).toHaveLength(60)
     expect(published[0]).toBe(1)
     expect(published.length).toBeLessThanOrEqual(5)

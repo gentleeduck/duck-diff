@@ -1,4 +1,4 @@
-import type { ChangedFile, DiffTarget, SinceReviewed } from '@duck-diff/protocol'
+import { type ChangedFile, type DiffTarget, type SinceReviewed, targetKey } from '@duck-diff/protocol'
 import type { CodeViewDiffItem } from '@pierre/diffs'
 import type { Api } from '../lib/api'
 import { itemId, toDiffItem } from '../lib/items'
@@ -53,6 +53,9 @@ const KEPT = 300
 
 const versionKey = (path: string, sha: string) => `${path}@${sha}`
 const diffKey = (path: string, from: string, to: string) => `${path}:${from}:${to}`
+// Per comparison: that a working file could not be read says nothing about the same version in a commit.
+const readKey = (target: DiffTarget, path: string, from: string, to: string) =>
+  `${targetKey(target)}:${diffKey(path, from, to)}`
 
 // The new changes the page shows for a file, or null where it shows the full diff.
 export function shownSince({ files, full }: SinceState, path: string): SinceDiff | null {
@@ -103,15 +106,19 @@ export function createSinceReview(api: Api, session: Session, viewed: Viewed): S
     keeping.set(key, keep)
   })
 
+  let comparison = ''
+  let published = ''
   // Newer: diffs that went past the version asked for, by the key they were asked under.
   const publish = (newer: ReadonlyMap<string, SinceDiff> = new Map()) => {
+    const same = published === comparison
+    published = comparison
     if (!wanted.size && !store.get().files.size) return
     store.set((prev) => {
       const files = new Map<string, Since>()
       for (const [path, { from, key }] of wanted) {
         const before = prev.files.get(path)
         // A file that changed once more shows what it had until the new diff is here.
-        const held = before?.from === from ? before.diff : 'reading'
+        const held = same && before?.from === from ? before.diff : 'reading'
         const read = newer.get(key) ?? cache.get(key)
         files.set(path, { from, diff: read === undefined ? held : read })
       }
@@ -130,7 +137,7 @@ export function createSinceReview(api: Api, session: Session, viewed: Viewed): S
       const diff = readDiff(file, from, answers?.[i] ?? null)
       // Edited again before git read it: shown now, but kept only as the version it is.
       if (diff && diff.to !== to) newer.set(key, diff)
-      cache.set(diffKey(file.path, from, diff?.to ?? to), diff)
+      cache.set(readKey(target, file.path, from, diff?.to ?? to), diff)
     })
     publish(newer)
     // A read that failed is tried again when something changes next.
@@ -144,13 +151,14 @@ export function createSinceReview(api: Api, session: Session, viewed: Viewed): S
     const now = [viewed.get(), target, files]
     if (now.every((value, i) => value === last[i])) return
     last = now
+    comparison = targetKey(target)
     const changed = files ? reviewedBefore(viewed.get(), target, files) : new Map<string, string>()
     const missing: Missing[] = []
     wanted = new Map()
     for (const file of files ?? []) {
       const from = changed.get(file.path)
       if (!from) continue
-      const key = diffKey(file.path, from, file.newSha ?? '')
+      const key = readKey(target, file.path, from, file.newSha ?? '')
       wanted.set(file.path, { from, key })
       if (file.binary || file.submodule || !file.newSha) cache.set(key, null)
       else if (!cache.has(key) && !asked.has(key)) missing.push({ file, from, to: file.newSha, key })

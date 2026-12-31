@@ -39,6 +39,7 @@ import { useWrites } from '../writes/WritesProvider'
 import { actionsFor, type WriteKind } from './actions'
 import { FileActions } from './FileActions'
 import { FileHeader } from './FileHeader'
+import { addText, type FullText, textFor } from './full-text'
 import { type CodeSelection, useLineSelection } from './line-selection'
 import { type PickedLine, pickedLines, selectedCells } from './picked-lines'
 import { SelectionBar } from './SelectionBar'
@@ -157,12 +158,7 @@ const emptyBlames = () =>
   new Map<string, readonly BlameLine[] | null>() as ReadonlyMap<string, readonly BlameLine[] | null>
 const selectBlamed = (paths: ReadonlySet<string>) => paths
 
-// A file's new side in full, with the content it was read at: an edit since then needs it read again.
-interface FullText {
-  sha: string | null
-  lines: readonly string[]
-}
-const emptyContents = () => new Map<string, FullText>() as ReadonlyMap<string, FullText>
+const emptyContents = () => new Map<string, readonly FullText[]>() as ReadonlyMap<string, readonly FullText[]>
 const emptyExpanded = () => new Map<string, ReadonlySet<number>>() as ReadonlyMap<string, ReadonlySet<number>>
 
 export default function Viewer() {
@@ -304,7 +300,8 @@ export default function Viewer() {
   const page = useMemo(
     () =>
       buildPage(items, layout, (item) => {
-        const full = contents.get(item.fileDiff.name)
+        const listed = byPath.get(item.fileDiff.name)?.newSha ?? null
+        const full = textFor(contents.get(item.fileDiff.name), sinceOf(item)?.to ?? listed, listed)
         const lines = full?.lines
         const open = expanded.get(gapsKey(item)) ?? new Set<number>()
         const all =
@@ -313,7 +310,7 @@ export default function Viewer() {
             : open
         return { newLines: lines, expanded: all, key: `${full ? `full@${full.sha}` : 'patch'}:${[...all].join(',')}` }
       }),
-    [items, layout, contents, expanded, gapsKey, settings.expandUnchanged],
+    [items, layout, contents, expanded, gapsKey, sinceOf, byPath, settings.expandUnchanged],
   )
 
   // Whole old and new files per diff item, read for files on or near the screen. Huge ones keep hunk-only colors.
@@ -362,11 +359,14 @@ export default function Viewer() {
       const file = byPath.get(path)
       const sha = file?.newSha ?? null
       const key = `${path}@${sha}`
-      if (contents.get(path)?.sha === sha || asked.current.has(key)) return
+      if (contents.get(path)?.some((text) => text.sha === sha) || asked.current.has(key)) return
       asked.current.add(key)
       api
         .content(target, 'new', { path, oldPath: file?.oldPath ?? null })
-        .then((text) => setContents((prev) => new Map(prev).set(path, { sha, lines: (text ?? '').split('\n') })))
+        .then((text) => {
+          const read = { sha, lines: (text ?? '').split('\n') }
+          setContents((prev) => new Map(prev).set(path, addText(prev.get(path), read)))
+        })
         .catch(() => {})
         .finally(() => asked.current.delete(key))
     },

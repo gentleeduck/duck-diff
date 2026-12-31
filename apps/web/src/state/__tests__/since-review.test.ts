@@ -185,4 +185,45 @@ describe('what changed since a review', () => {
     await edit('a.ts', '3')
     await vi.waitFor(() => expect(sinceReviewed).toHaveBeenCalledTimes(2))
   })
+
+  it('keeps what one comparison answered out of another with the same versions', async () => {
+    const STAGED = { kind: 'staged' } as const
+    const answers = new Map<string, (since: SinceReviewed) => void>()
+    const held: Api['sinceReviewed'] = (target) =>
+      new Promise<SinceReviewed>((resolve) => void answers.set(target.kind, resolve))
+    const since3 = { patch: SINCE, old: 'b\nold\n', to: '3' }
+    // The working file was edited again, or while git read it: neither says anything about the index.
+    for (const local of [{ ...since3, to: '4' }, null]) {
+      answers.clear()
+      const { session, viewed, since, edit, a } = setup(held)
+      await session.load(LOCAL)
+      viewed.toggle(LOCAL, a)
+      viewed.toggle(STAGED, a)
+      await edit('a.ts', '3')
+      await vi.waitFor(() => expect(answers.has('local')).toBe(true))
+      await session.load(STAGED)
+      await vi.waitFor(() => expect(answers.has('staged')).toBe(true))
+      answers.get('local')?.([local])
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      expect(since.at('a.ts')?.diff).toBe('reading')
+      answers.get('staged')?.([since3])
+      await vi.waitFor(() => expect(since.at('a.ts')?.diff).toMatchObject({ to: '3' }))
+    }
+  })
+
+  it('does not hold the changes of one comparison while another is read', async () => {
+    const STAGED = { kind: 'staged' } as const
+    const slow: Api['sinceReviewed'] = (target, files) =>
+      target.kind === 'staged' ? new Promise(() => {}) : kept(target, files)
+    const { session, viewed, since, edit, a, isShown } = setup(slow)
+    await session.load(STAGED)
+    viewed.toggle(STAGED, a)
+    viewed.toggle(LOCAL, a)
+    await edit('a.ts', '3')
+    await session.load(STAGED)
+    await session.load(LOCAL)
+    await vi.waitFor(() => expect(isShown()).toBe(true))
+    await session.load(STAGED)
+    expect(since.at('a.ts')?.diff).toBe('reading')
+  })
 })
