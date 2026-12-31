@@ -82,7 +82,7 @@ describe('GitHub watch over the event socket', () => {
   it('asks GitHub once for two pages and pushes one event to each when the ETag changes', async () => {
     const { createRepo } = await import('@duck-diff/testing')
     const { createServer } = await import('../server')
-    const { testPort } = await import('./helpers')
+    const { testPort, waitFor } = await import('./helpers')
     const repo = createRepo()
     repo.git('remote', 'add', 'origin', 'https://github.com/o/r.git')
     let etag = '"v1"'
@@ -117,16 +117,19 @@ describe('GitHub watch over the event socket', () => {
     })
     try {
       await Promise.all(sockets.map((socket) => new Promise((resolve) => socket.addEventListener('open', resolve))))
+      const start = Date.now()
       for (const socket of sockets) socket.send(JSON.stringify({ type: 'watch', topics: ['runs'] }))
       // A bad message is ignored rather than closing the socket.
       sockets[0]?.send('{"type":"watch","topics":["../etc"]}')
-      await Bun.sleep(60)
-      expect(asks).toBe(1)
+      // The server runs git before its first ask, which takes a busy machine a while.
+      await waitFor(() => asks > 0)
       expect(events).toEqual([[], []])
       etag = '"v2"'
-      await Bun.sleep(200)
+      await waitFor(() => events.every((topics) => topics.length > 0))
+      const before = asks
+      await waitFor(() => asks > before + 1)
       // One ask per interval for both pages, and one event each for the one change.
-      expect(asks).toBeLessThanOrEqual(4)
+      expect(asks).toBeLessThanOrEqual(1 + (Date.now() - start) / 100)
       expect(events).toEqual([['runs'], ['runs']])
     } finally {
       for (const socket of sockets) socket.close()

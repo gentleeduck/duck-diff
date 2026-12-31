@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { createRepo, type TestRepo } from '@duck-diff/testing'
 import { createServer, type RunningServer } from '../server'
-import { testPort } from './helpers'
+import { testPort, waitFor } from './helpers'
 
 let repo: TestRepo
 let server: RunningServer
@@ -18,14 +18,6 @@ function open(socketUrl: string): Promise<{ socket: WebSocket; messages: unknown
     socket.onopen = () => resolve({ socket, messages })
     socket.onerror = reject
   })
-}
-
-async function waitFor(check: () => boolean, ms = 2000) {
-  const end = Date.now() + ms
-  while (!check()) {
-    if (Date.now() > end) throw new Error('timed out')
-    await Bun.sleep(20)
-  }
 }
 
 describe('events', () => {
