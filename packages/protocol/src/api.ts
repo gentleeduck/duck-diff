@@ -181,6 +181,25 @@ export type ReviewOverview = z.infer<typeof ReviewOverviewSchema>
 export const REVIEW_IDS_MAX = 1000
 export const ReviewIdsSchema = z.object({ ids: z.array(z.string().min(1)).min(1).max(REVIEW_IDS_MAX) })
 
+const ObjectIdSchema = z.string().regex(/^[0-9a-f]{40,64}$/)
+// A file marked viewed, with the content it had: that version is kept, to diff later ones against.
+export const KeepReviewedSchema = z.object({ target: DiffTargetSchema, path: RepoPathSchema, sha: ObjectIdSchema })
+export const SINCE_REVIEWED_MAX = 100
+export const SinceReviewedRequestSchema = z.object({
+  target: DiffTargetSchema,
+  files: z
+    .array(z.object({ path: RepoPathSchema, from: ObjectIdSchema, to: ObjectIdSchema }))
+    .min(1)
+    .max(SINCE_REVIEWED_MAX),
+})
+export type SinceReviewedFile = z.infer<typeof SinceReviewedRequestSchema>['files'][number]
+// What each file changed after it was reviewed, its whole text as reviewed, and the version the patch goes up to;
+// null when the reviewed version is not kept.
+export const SinceReviewedSchema = z.array(
+  z.object({ patch: z.string(), old: z.string(), to: ObjectIdSchema }).nullable(),
+)
+export type SinceReviewed = z.infer<typeof SinceReviewedSchema>
+
 export const ResolveSchema = z.object({ path: RepoPathSchema, side: z.enum(['ours', 'theirs']) })
 // A merged text written over a conflicted file and staged.
 export const ResolveTextSchema = z.object({ path: RepoPathSchema, text: z.string().max(20_000_000) })

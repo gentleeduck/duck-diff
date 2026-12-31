@@ -38,12 +38,14 @@ function matches(diff: FileDiffMetadata, side: Side, line: number, hash: string)
   return text !== null && lineHash(text) === hash
 }
 
-export function anchorComments(comments: readonly ReviewComment[], diff: FileDiffMetadata): Anchored[] {
+// Several diffs of one file must share their new side; the nearest line that matches in any of them wins.
+export function anchorComments(comments: readonly ReviewComment[], ...diffs: FileDiffMetadata[]): Anchored[] {
   return comments.map((comment) => {
     const { side, line, lineHash: hash } = comment
     for (let distance = 0; distance <= SEARCH; distance++) {
       for (const candidate of distance === 0 ? [line] : [line - distance, line + distance]) {
-        if (candidate >= 1 && matches(diff, side, candidate, hash)) return { comment, line: candidate, outdated: false }
+        if (candidate >= 1 && diffs.some((diff) => matches(diff, side, candidate, hash)))
+          return { comment, line: candidate, outdated: false }
       }
     }
     return { comment, line: 0, outdated: true }

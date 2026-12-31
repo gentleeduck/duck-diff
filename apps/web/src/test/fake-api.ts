@@ -26,6 +26,8 @@ export function fakeApi(overrides: Partial<Api> = {}): Api {
     open: async () => ({ how: 'nvim' as const }),
     write: async () => {},
     undo: async () => ({ restored: null }),
+    keepReviewed: async () => {},
+    sinceReviewed: async (_target, files) => files.map(() => null),
     reviews: async () => [],
     createReview: async (input) => ({ ...input, id: 'c1', createdAt: 1, updatedAt: 1 }),
     updateReview: async () => {

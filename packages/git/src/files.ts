@@ -103,7 +103,7 @@ export function parseDiffSummary(output: string): { raw: RawEntry[]; numstat: Nu
 
 // hash-object follows a symlink and fails on one to a folder; git keeps a link as its target text, so that
 // text is what is hashed for one.
-async function hashWorkTreeFiles(repo: string, paths: string[]): Promise<Map<string, string>> {
+export async function hashWorkTreeFiles(repo: string, paths: string[]): Promise<Map<string, string>> {
   if (paths.length === 0) return new Map()
   const kinds = await Promise.all(paths.map((path) => lstat(join(repo, path)).catch(() => null)))
   const plain = paths.filter((_, i) => kinds[i]?.isFile())

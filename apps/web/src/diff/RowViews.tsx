@@ -21,6 +21,8 @@ export interface RowContextValue {
   // Starts a file's colors before it scrolls into view.
   prefetch(item: NoteItem): void
   kinds(item: NoteItem): WriteKind[]
+  // Whether a line on this side can take a comment; a removed line of an earlier review's version is in no diff.
+  commentable(item: NoteItem, side: 'additions' | 'deletions'): boolean
   // Extend grows the open comment's range to this line, for shift-click and dragging.
   comment(item: NoteItem, line: DiffLine, side: 'additions' | 'deletions', extend?: boolean): void
   // Drag from a line's comment button over other lines to cover them all.
@@ -71,8 +73,9 @@ const PICKED =
 const PICKED_NUMBERS = 'bg-tn-yellow/20 text-tn-yellow'
 
 function Toolbar({ item, line, side }: { item: NoteItem; line: DiffLine; side: 'additions' | 'deletions' }) {
-  const { kinds, comment, startSelect, write } = useRow()
+  const { kinds, commentable, comment, startSelect, write } = useRow()
   const writable = line.hunk >= 0 ? kinds(item) : []
+  if (!commentable(item, side)) return null
   return (
     <span className="absolute inset-y-0 start-0 z-10 hidden items-center gap-0.5 bg-popover px-0.5 group-hover/line:flex">
       <Tooltip>

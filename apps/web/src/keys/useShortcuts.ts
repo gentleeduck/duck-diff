@@ -1,5 +1,6 @@
 import { isInputElement } from '@gentleduck/vim/matcher'
 import { useEffect, useRef } from 'react'
+import { toast } from 'sonner'
 import { useApp } from '../app/AppProvider'
 import { useOpenFile } from '../hooks/useOpenFile'
 import { compileHidden } from '../lib/hide'
@@ -8,6 +9,7 @@ import { MERGE_BLAME, MERGE_STEP } from '../merge/merge-model'
 import { lineHash, lineText } from '../review/anchor'
 import { resize } from '../settings/resize'
 import { BASE_FONT, panelShown, togglePanel } from '../state/settings'
+import { shownSince, withSince } from '../state/since-review'
 import { viewedPaths } from '../state/viewed'
 import { focusTerminal } from '../terminal/input'
 import { actionsFor, firstChange, type WriteKind } from '../viewer/actions'
@@ -35,7 +37,7 @@ const ARROWS: Record<string, Motion> = { ArrowDown: 'down', ArrowUp: 'up', Home:
 export function useShortcuts(handlers: ShortcutHandlers) {
   const app = useApp()
   const openInEditor = useOpenFile()
-  const { session, settings, viewer, reviews, viewed, view, panel } = app
+  const { session, settings, viewer, reviews, viewed, sinceReview, view, panel } = app
   const writes = useWrites()
   const position = useRef<Position>({ item: 0, hunk: 0 })
   const latest = useRef({ handlers, writes })
@@ -50,7 +52,8 @@ export function useShortcuts(handlers: ShortcutHandlers) {
   )
 
   useEffect(() => {
-    const shownItems = () => visibleItems(session.get().items, compileHidden(settings.get().hidePatterns))
+    const shownItems = () =>
+      visibleItems(withSince(sinceReview.get(), session.get().items), compileHidden(settings.get().hidePatterns))
     const current = () => {
       const { files, target } = session.get()
       const item = shownItems()[position.current.item]
@@ -64,6 +67,8 @@ export function useShortcuts(handlers: ShortcutHandlers) {
         index,
         file: files.find((entry) => entry.path === path),
         hunk: item.fileDiff.hunks[index],
+        // Its hunks are those of the new changes, not of the diff git would stage or a comment would be on.
+        sinceReview: shownSince(sinceReview.get(), path) !== null,
       }
     }
     const move = (action: Move) => {
@@ -84,9 +89,14 @@ export function useShortcuts(handlers: ShortcutHandlers) {
           : { type: 'item', id: item.id, align: 'start' },
       )
     }
+    const fullDiffFirst = () =>
+      toast('This file shows only what changed since your review', {
+        description: 'Go to its full diff first (Shift V).',
+      })
     const write = (kind: WriteKind) => {
       const at = current()
       if (!at?.file || at.file.status === 'conflicted' || !actionsFor(at.target).includes(kind)) return
+      if (at.sinceReview) return void fullDiffFirst()
       const hunk = at.hunk && at.file.status !== 'untracked' ? { index: at.index, hunk: at.hunk } : undefined
       void latest.current.writes.perform(kind, at.file, hunk)
     }
@@ -163,6 +173,7 @@ export function useShortcuts(handlers: ShortcutHandlers) {
         const at = current()
         if (!at?.hunk) return
         const { side, line } = firstChange(at.hunk)
+        if (at.sinceReview && side === 'deletions') return void fullDiffFirst()
         const text = lineText(at.item.fileDiff, side, line) ?? ''
         reviews.startDraft({ path: at.path, side, line, lineHash: lineHash(text), text })
       },
@@ -170,8 +181,15 @@ export function useShortcuts(handlers: ShortcutHandlers) {
         const at = current()
         if (!at?.file) return
         const marking = !viewedPaths(viewed.get(), at.target, [at.file]).has(at.file.path)
-        viewed.toggle(at.target, at.file)
+        viewed.toggle(at.target, sinceReview.onScreen(at.file))
         if (marking) requestAnimationFrame(() => viewer.current?.reveal(at.item.id))
+      },
+      'since-review': () => {
+        const at = current()
+        if (!at) return
+        sinceReview.toggle(at.path)
+        position.current = { ...position.current, hunk: 0 }
+        requestAnimationFrame(() => viewer.current?.reveal(at.item.id))
       },
       open: () => {
         const at = current()
@@ -230,5 +248,5 @@ export function useShortcuts(handlers: ShortcutHandlers) {
       window.removeEventListener('keydown', onArrow)
       window.removeEventListener('keydown', onLeftover)
     }
-  }, [session, settings, viewer, reviews, viewed, view, panel, openInEditor])
+  }, [session, settings, viewer, reviews, viewed, sinceReview, view, panel, openInEditor])
 }

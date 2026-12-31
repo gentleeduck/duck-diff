@@ -62,6 +62,15 @@ describe('anchorComments', () => {
     expect(anchorComments([comment(11, 'new')], gone)[0]).toMatchObject({ line: 0, outdated: true })
   })
 
+  it('takes the nearest match when a file has two diffs of one new side', () => {
+    const since = diff('@@ -3,2 +3,2 @@\n-old\n+back to base\n }\n')
+    const full = diff('@@ -9,2 +9,2 @@\n-nine\n+NINE\n }\n')
+    // Only one of the two shows this line.
+    expect(anchorComments([comment(3, 'back to base')], since, full)[0]).toMatchObject({ line: 3, outdated: false })
+    // Both show this text, but the comment is on the second.
+    expect(anchorComments([comment(10, '}')], since, full)[0]).toMatchObject({ line: 10, outdated: false })
+  })
+
   it('anchors deletions on the old side', () => {
     expect(anchorComments([comment(2, 'two', 'deletions')], BEFORE)[0]).toMatchObject({ line: 2, outdated: false })
   })

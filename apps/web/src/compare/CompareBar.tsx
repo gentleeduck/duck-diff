@@ -1,6 +1,6 @@
 import type { DiffTarget } from '@duck-diff/protocol'
 import { Button } from '@duck-diff/ui'
-import { GitPullRequest, X } from 'lucide-react'
+import { Files, GitPullRequest, X } from 'lucide-react'
 import { useApp } from '../app/AppProvider'
 import { COMPARE } from '../app/fit'
 import { pullOf } from '../github/pull-review'
@@ -36,9 +36,10 @@ export function CompareBar() {
   const range = (next: DiffTarget) => navigate(path && next.kind === 'range' ? { ...next, path } : next)
 
   return (
-    // Clipped at its edge: whatever cannot fold must not slide under the search box beside it.
-    <div className="@container flex min-w-0 flex-1 items-center gap-4 overflow-hidden py-2">
-      <h1 className="flex min-w-0 items-center gap-2">
+    // Clipped at its edge: whatever cannot fold must not slide under the search box beside it. The names and the
+    // path are cut short to make room; the least widths keep them off the counts, which always show whole.
+    <div className="@container flex min-w-0 flex-1 items-center gap-2 overflow-hidden py-2 @6xl/top:gap-4">
+      <h1 className="flex min-w-24 items-center gap-1 @md:gap-2">
         <RefPicker
           label={from}
           value={text.from}
@@ -47,7 +48,7 @@ export function CompareBar() {
           onPick={(end) => navigate(withSide(target, 'from', end))}
           onRange={range}
         />
-        <span className="px-1 text-muted-foreground">to</span>
+        <span className="text-muted-foreground @md:px-1">to</span>
         <RefPicker
           label={to}
           value={text.to}
@@ -58,13 +59,14 @@ export function CompareBar() {
         />
       </h1>
       {path ? (
-        <span className="flex min-w-0 items-center gap-1 font-mono text-muted-foreground">
+        <span className="flex min-w-14 items-center gap-1 font-mono text-muted-foreground">
           <span className="truncate" title={path}>
             {path}
           </span>
           <Button
             variant="ghost"
             size="icon"
+            className="shrink-0"
             aria-label="Show every file"
             onClick={() => navigate(withoutPath(target))}>
             <X />
@@ -87,10 +89,13 @@ export function CompareBar() {
         </Button>
       ) : null}
       {pull !== null ? <ReviewChanges fit /> : null}
-      <p className="hidden shrink-0 text-muted-foreground tabular-nums @3xl:block">
-        {files} {files === '1' ? 'file' : 'files'}
-        <span className="ml-3 text-added">+{additions}</span>
-        <span className="ml-1.5 text-removed">-{deletions}</span>
+      <p className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-muted-foreground tabular-nums">
+        <Files aria-hidden className="size-4 @md:hidden" />
+        <span className="me-1.5">
+          {files} <span className="@max-md:sr-only">{files === '1' ? 'file' : 'files'}</span>
+        </span>
+        <span className="text-added">+{additions}</span>
+        <span className="text-removed">-{deletions}</span>
       </p>
     </div>
   )

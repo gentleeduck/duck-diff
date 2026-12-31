@@ -11,7 +11,7 @@ export interface RunOptions {
   // Keeps stdin open instead of closing it at once; only the timeout test needs this.
   holdStdin?: boolean
   // Written to stdin, for commands such as `git apply -` that read a patch.
-  input?: string
+  input?: string | Uint8Array<ArrayBuffer>
   // Extra environment, on top of the fixed one below.
   env?: Record<string, string>
 }
@@ -279,7 +279,7 @@ export async function runGit(args: string[], options: RunOptions): Promise<strin
   )
 }
 
-export async function runGitBytes(args: string[], options: RunOptions): Promise<Buffer> {
+export async function runGitBytes(args: string[], options: RunOptions): Promise<Buffer<ArrayBuffer>> {
   const { stdout, done } = spawnGit(args, options)
   return readAll(
     (async () => {

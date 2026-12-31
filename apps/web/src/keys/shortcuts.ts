@@ -72,6 +72,13 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'discard', title: 'Discard the change', group: 'Changes', keys: ['x'], views: CHANGES },
   { id: 'comment', title: 'Comment on the change', group: 'Changes', keys: ['c'], views: CHANGES },
   { id: 'viewed', title: 'Mark the file viewed', group: 'Changes', keys: ['v'], views: CHANGES },
+  {
+    id: 'since-review',
+    title: 'The full diff, or only what changed since your review',
+    group: 'Changes',
+    keys: ['shift+v'],
+    views: CHANGES,
+  },
   { id: 'open', title: 'Open the change in your editor', group: 'Changes', keys: ['o'], views: CHANGES },
   { id: 'toggle-layout', title: 'Split or stacked', group: 'Changes', keys: ['t'], views: MERGING },
   { id: 'toggle-blame', title: 'Blame the file at the top while merging', group: 'Changes', keys: ['b'], views: MERGE },

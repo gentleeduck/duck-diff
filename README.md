@@ -85,8 +85,9 @@ From Neovim it is `:DuckDiff`, with the same targets and views (`:DuckDiff graph
 ## What it does
 
 - **Changes**: the diff in tabs (working tree, commits, ranges, pull requests), a file tree with filters, hide
-  patterns and viewed marks, stage, unstage and discard by file, hunk or selected lines, blame on both sides,
-  comments kept per branch that follow their line, and a commit box (amend, sign off, commit and push).
+  patterns and viewed marks, only what changed since you viewed a file (or its full diff), stage, unstage and discard
+  by file, hunk or selected lines, blame on both sides, comments kept per branch that follow their line, and a commit
+  box (amend, sign off, commit and push).
 - **Commit graph**: every branch's lanes, find by message, author or sha; check out, branch, cherry-pick, revert,
   rebase interactively, bisect, worktrees and submodules.
 - **Files**: the whole tree, markdown rendered, blame and history per file, go to definition and references
@@ -169,8 +170,8 @@ clearing the browser loses none of it.
 - `state.json`: settings, panel sizes, and each repo's open tabs, viewed files and unsent reviews.
 - `repos.json`: the repositories the switcher lists.
 - `<repo id>/`: that repo's comments (`reviews.json`, each one with the branch it belongs to when it has one, which a
-  commit's does not), undo snapshots for discards, and its cache of GitHub and commit answers (`duck-diff cache
-  clear` empties the caches).
+  commit's does not), undo snapshots for discards, the versions of files you marked viewed (`reviewed/`), and its
+  cache of GitHub and commit answers (`duck-diff cache clear` empties the caches).
 
 Data from older versions, in `~/.local/share/duck-diff` and `~/.cache/duck-diff`, moves here the first time a newer
 duck-diff starts. The Neovim plugin's downloaded binaries stay in Neovim's own data folder. The GitHub token never

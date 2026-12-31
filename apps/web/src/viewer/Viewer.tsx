@@ -1,5 +1,6 @@
 import { type BlameLine, type ChangedFile, type DiffTarget, targetKey } from '@duck-diff/protocol'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { useApp } from '../app/AppProvider'
 import { DiffSkeleton } from '../app/skeletons'
 import { blameSides } from '../blame/ref'
@@ -30,13 +31,15 @@ import { createAnnotator, type Note, type NoteItem } from '../review/annotations
 import { ReviewNote } from '../review/ReviewNote'
 import type { ReviewsState } from '../review/reviews'
 import { HiddenNotice } from '../sidebar/HiddenNotice'
-import type { SessionState } from '../state/session'
+import { ownFiles, type SessionState } from '../state/session'
 import type { Settings } from '../state/settings'
+import { type SinceState, shownSince, withSince } from '../state/since-review'
 import { type ViewedState, viewedPaths } from '../state/viewed'
 import { useWrites } from '../writes/WritesProvider'
 import { actionsFor, type WriteKind } from './actions'
 import { FileActions } from './FileActions'
 import { FileHeader } from './FileHeader'
+import { addText, type FullText, textFor } from './full-text'
 import { type CodeSelection, useLineSelection } from './line-selection'
 import { type PickedLine, pickedLines, selectedCells } from './picked-lines'
 import { SelectionBar } from './SelectionBar'
@@ -111,6 +114,8 @@ const selectRemote = (state: PullReviewState) => state.comments
 const selectPending = (state: PullReviewState) => state.pending
 const selectGitHubViewed = (state: PullReviewState) => state.viewed
 const selectViewed = (state: ViewedState) => state
+const selectSince = (state: SinceState) => state
+const NO_BLAME: readonly BlameLine[] = []
 
 interface Keep<T> {
   name: string
@@ -153,7 +158,7 @@ const emptyBlames = () =>
   new Map<string, readonly BlameLine[] | null>() as ReadonlyMap<string, readonly BlameLine[] | null>
 const selectBlamed = (paths: ReadonlySet<string>) => paths
 
-const emptyContents = () => new Map<string, readonly string[]>() as ReadonlyMap<string, readonly string[]>
+const emptyContents = () => new Map<string, readonly FullText[]>() as ReadonlyMap<string, readonly FullText[]>
 const emptyExpanded = () => new Map<string, ReadonlySet<number>>() as ReadonlyMap<string, ReadonlySet<number>>
 
 export default function Viewer() {
@@ -162,6 +167,7 @@ export default function Viewer() {
     viewer,
     reviews,
     viewed,
+    sinceReview,
     fileHistory,
     pullReview,
     changesFolders,
@@ -190,11 +196,13 @@ export default function Viewer() {
 
   // Files already viewed on GitHub start viewed here.
   const githubViewed = useStore(pullReview, selectGitHubViewed)
+  const listed = useSession(ownFiles)
   useEffect(() => {
-    if (pull === null || githubViewed.size === 0) return
-    const local = viewedPaths(viewed.get(), target, files)
-    for (const file of files) if (githubViewed.has(file.path) && !local.has(file.path)) viewed.toggle(target, file)
-  }, [pull, githubViewed, files, target, viewed])
+    if (pull === null || githubViewed.size === 0 || !listed) return
+    const local = viewedPaths(viewed.get(), target, listed)
+    for (const file of listed)
+      if (pullReview.claimViewed(file.path) && !local.has(file.path)) viewed.toggle(target, file)
+  }, [pull, pullReview, githubViewed, listed, target, viewed])
   const viewedState = useStore(viewed, selectViewed)
   const settings = useSettings(selectSettings)
   const writes = useWrites()
@@ -206,8 +214,19 @@ export default function Viewer() {
   const foldedFolders = useStore(changesFolders, selectFolders)
   // The Viewed box shows only the viewed mark; folding by the chevron is not the same thing.
   const viewedSet = useMemo(() => viewedPaths(viewedState, target, files), [viewedState, target, files])
+  // A file that changed after it was viewed shows only what is new, until its full diff is asked for.
+  const since = useStore(sinceReview, selectSince)
+  const sinceOf = useCallback(
+    (item: NoteItem) => {
+      const diff = shownSince(since, item.fileDiff.name)
+      return diff?.item.fileDiff === item.fileDiff ? diff : null
+    },
+    [since],
+  )
   const folded = useMemo(() => {
     const paths = new Set(viewedSet)
+    // It stays folded, as it was while viewed, until what is new has been read.
+    for (const [path, { diff }] of since.files) if (diff === 'reading') paths.add(path)
     for (const [path, fold] of toggled) if (fold) paths.add(path)
     if (settings.tests === 'fold') for (const file of files) if (isTestFile(file.path)) paths.add(file.path)
     // A submodule's summary says it all; its raw "Subproject commit" lines open only on request.
@@ -216,18 +235,29 @@ export default function Viewer() {
     for (const folder of foldedFolders)
       for (const file of files) if (file.path.startsWith(`${folder}/`)) paths.add(file.path)
     return paths
-  }, [viewedSet, files, toggled, settings.tests, foldedFolders])
+  }, [viewedSet, since, files, toggled, settings.tests, foldedFolders])
   const hidden = useMemo(() => compileHidden(settings.hidePatterns), [settings.hidePatterns])
-  const shown = useMemo(() => visibleItems(plain, hidden), [plain, hidden])
+  const shown = useMemo(() => visibleItems(withSince(since, plain), hidden), [since, plain, hidden])
+  const fullDiffs = useMemo(
+    () =>
+      new Map(
+        plain
+          .filter((item) => shownSince(since, item.fileDiff.name))
+          .map((item) => [item.fileDiff.name, item.fileDiff] as const),
+      ),
+    [since, plain],
+  )
   const opened = useMemo(() => new Set([...toggled].filter(([, fold]) => !fold).map(([path]) => path)), [toggled])
   const annotate = useMemo(createAnnotator, [])
   const items = useMemo(
-    () => annotate(shown, comments, draft, folded, files, opened, remote, pending),
-    [annotate, shown, comments, draft, folded, files, opened, remote, pending],
+    () => annotate(shown, comments, draft, folded, files, opened, remote, pending, fullDiffs),
+    [annotate, shown, comments, draft, folded, files, opened, remote, pending, fullDiffs],
   )
 
   // Unchanged lines are read from the full file the first time someone opens a gap.
   const [expanded, setExpanded] = usePerTarget(shownKey, emptyExpanded, KEEP_EXPANDED)
+  // Gaps are named by the hunk they sit before, and a file's new changes have hunks of their own.
+  const gapsKey = useCallback((item: NoteItem) => (sinceOf(item) ? `${item.id}:since` : item.id), [sinceOf])
   const [contents, setContents] = usePerTarget(shownKey, emptyContents)
 
   // Blame, read once per file while it is on.
@@ -270,15 +300,17 @@ export default function Viewer() {
   const page = useMemo(
     () =>
       buildPage(items, layout, (item) => {
-        const lines = contents.get(item.fileDiff.name)
-        const open = expanded.get(item.id) ?? new Set<number>()
+        const listed = byPath.get(item.fileDiff.name)?.newSha ?? null
+        const full = textFor(contents.get(item.fileDiff.name), sinceOf(item)?.to ?? listed, listed)
+        const lines = full?.lines
+        const open = expanded.get(gapsKey(item)) ?? new Set<number>()
         const all =
           settings.expandUnchanged && lines
             ? new Set(item.fileDiff.hunks.map((_, i) => i).concat(item.fileDiff.hunks.length))
             : open
-        return { newLines: lines, expanded: all, key: `${lines ? 'full' : 'patch'}:${[...all].join(',')}` }
+        return { newLines: lines, expanded: all, key: `${full ? `full@${full.sha}` : 'patch'}:${[...all].join(',')}` }
       }),
-    [items, layout, contents, expanded, settings.expandUnchanged],
+    [items, layout, contents, expanded, gapsKey, sinceOf, byPath, settings.expandUnchanged],
   )
 
   // Whole old and new files per diff item, read for files on or near the screen. Huge ones keep hunk-only colors.
@@ -299,11 +331,14 @@ export default function Viewer() {
       if (!file || file.binary) return
       sources.current.set(key, 'pending')
       const ref = { path: file.path, oldPath: file.oldPath }
-      const read = (side: 'old' | 'new') =>
-        (side === 'old' && (file.status === 'added' || file.status === 'untracked')) ||
-        (side === 'new' && file.status === 'deleted')
+      const reviewed = sinceOf(item)?.old
+      const read = (side: 'old' | 'new') => {
+        if (side === 'old' && reviewed !== undefined) return Promise.resolve(reviewed)
+        return (side === 'old' && (file.status === 'added' || file.status === 'untracked')) ||
+          (side === 'new' && file.status === 'deleted')
           ? Promise.resolve(null)
           : api.content(target, side, ref).catch(() => null)
+      }
       void Promise.all([read('old'), read('new')]).then(([old, next]) => {
         const fits = (text: string | null) => (text && text.split('\n').length <= FULL_LINES ? text : null)
         const source = { old: fits(old), new: fits(next) }
@@ -312,39 +347,43 @@ export default function Viewer() {
         if (source.new) highlighter.text(`${key}:new`, sourcePath(item, 'new'), source.new, now)
       })
     },
-    [api, target, byPath, sourcePath],
+    [api, target, byPath, sourcePath, sinceOf],
   )
 
-  // With "Show unchanged lines" on, each file's full text is read as it nears the screen, which opens every gap.
+  // Reads in flight, by path and content.
   const asked = useRef(new Set<string>())
   // biome-ignore lint/correctness/useExhaustiveDependencies: the comparison's key is the trigger
   useEffect(() => asked.current.clear(), [shownKey])
+  const readLines = useCallback(
+    (path: string) => {
+      const file = byPath.get(path)
+      const sha = file?.newSha ?? null
+      const key = `${path}@${sha}`
+      if (contents.get(path)?.some((text) => text.sha === sha) || asked.current.has(key)) return
+      asked.current.add(key)
+      api
+        .content(target, 'new', { path, oldPath: file?.oldPath ?? null })
+        .then((text) => {
+          const read = { sha, lines: (text ?? '').split('\n') }
+          setContents((prev) => new Map(prev).set(path, addText(prev.get(path), read)))
+        })
+        .catch(() => {})
+        .finally(() => asked.current.delete(key))
+    },
+    [contents, byPath, api, target, setContents],
+  )
+  // With "Show unchanged lines" on, each file's full text is read as it nears the screen, which opens every gap.
   const readUnchanged = useCallback(
     (item: NoteItem) => {
-      const path = item.fileDiff.name
-      if (!settings.expandUnchanged || contents.has(path) || asked.current.has(path)) return
-      const file = byPath.get(path)
-      if (!file || file.binary || file.status === 'deleted') return
-      asked.current.add(path)
-      api.content(target, 'new', { path, oldPath: file.oldPath }).then(
-        (text) => setContents((prev) => new Map(prev).set(path, (text ?? '').split('\n'))),
-        () => asked.current.delete(path),
-      )
+      const file = byPath.get(item.fileDiff.name)
+      if (settings.expandUnchanged && file && !file.binary && file.status !== 'deleted') readLines(file.path)
     },
-    [settings.expandUnchanged, contents, byPath, api, target, setContents],
+    [settings.expandUnchanged, byPath, readLines],
   )
-  // Gaps opened before a reload need their file's text read again.
+  // Gaps opened before a reload, or before the file changed, need its text read again.
   useEffect(() => {
-    for (const item of shown) {
-      const path = item.fileDiff.name
-      if (!expanded.has(item.id) || contents.has(path) || asked.current.has(path)) continue
-      asked.current.add(path)
-      api.content(target, 'new', { path, oldPath: byPath.get(path)?.oldPath ?? null }).then(
-        (text) => setContents((prev) => new Map(prev).set(path, (text ?? '').split('\n'))),
-        () => asked.current.delete(path),
-      )
-    }
-  }, [shown, expanded, contents, byPath, api, target, setContents])
+    for (const item of shown) if (expanded.has(gapsKey(item as NoteItem))) readLines(item.fileDiff.name)
+  }, [shown, expanded, gapsKey, readLines])
 
   // A file asked for by the tree, the palette or back and forward is scrolled to once it is on the page.
   const wanted = useRef<string | null>(hasScrollMemory(`diff:${shownKey}`, isPopping()) ? null : diffFile.get())
@@ -412,6 +451,10 @@ export default function Viewer() {
       const index = page.starts.get(picked.item)
       const item = index === undefined ? undefined : page.rows[index]?.item
       if (!item) return
+      if (picked.side === 'deletions' && sinceOf(item)) {
+        toast('That line is from the version you reviewed', { description: 'Comment on it from the full diff.' })
+        return
+      }
       const lines = sideLines(page.files.get(item.id)?.rows ?? [], picked.side, picked.startLine, picked.endLine)
       // Several lines are taken whole; part of one line keeps its exact words.
       const whole =
@@ -426,17 +469,24 @@ export default function Viewer() {
         text: lines.join('\n'),
       })
     },
-    [page, reviews],
+    [page, reviews, sinceOf],
   )
   const locateSymbol = useCallback(
     (found: SymbolUnder) => {
       const side = found.side ?? 'additions'
       const index = found.key === null ? undefined : page.starts.get(found.key)
-      const name = index === undefined ? undefined : page.rows[index]?.item.fileDiff.name
-      const path = !name ? null : side === 'deletions' ? (byPath.get(name)?.oldPath ?? name) : name
+      const item = index === undefined ? undefined : page.rows[index]?.item
+      const name = item?.fileDiff.name
+      // A line of the version reviewed is at no ref the code could be read at.
+      const path =
+        !name || (side === 'deletions' && sinceOf(item))
+          ? null
+          : side === 'deletions'
+            ? (byPath.get(name)?.oldPath ?? name)
+            : name
       return { ref: refForSide(target, side), path }
     },
-    [page, byPath, target],
+    [page, byPath, target, sinceOf],
   )
   useSymbolClick(diffRoot, locateSymbol)
   const selecting = useMemo(() => createStore<CodeSelection | null>(null), [])
@@ -454,7 +504,10 @@ export default function Viewer() {
       const index = page.starts.get(selection.item)
       const item = index === undefined ? undefined : page.rows[index]?.item
       const file = item ? byPath.get(item.fileDiff.name) : undefined
-      const picks = item && file && kinds.length ? pickedLines(page.files.get(item.id)?.rows ?? [], selection) : []
+      const picks =
+        item && file && kinds.length && !sinceOf(item)
+          ? pickedLines(page.files.get(item.id)?.rows ?? [], selection)
+          : []
       if (!file || !picks.length || file.status === 'untracked' || file.status === 'conflicted') {
         commentOnSelection(selection)
         return
@@ -462,7 +515,7 @@ export default function Viewer() {
       selecting.set(selection)
       setBar({ selection, rect, picks, file })
     },
-    [page, byPath, kinds.length, commentOnSelection, selecting],
+    [page, byPath, kinds.length, commentOnSelection, selecting, sinceOf],
   )
   useLineSelection(diffRoot, selecting.set, onPicked)
   const closeBar = useCallback(() => {
@@ -485,6 +538,8 @@ export default function Viewer() {
       settings,
       blame(item, side) {
         const path = item.fileDiff.name
+        // Git has no history for the version reviewed.
+        if (side === 'old' && blamed.has(path) && sinceOf(item)) return NO_BLAME
         return blamed.has(path) ? (blames.get(`${side}:${path}`) ?? null) : undefined
       },
       tokens(item, side, line) {
@@ -508,8 +563,10 @@ export default function Viewer() {
       },
       kinds(item) {
         const file = byPath.get(item.fileDiff.name)
+        if (sinceOf(item)) return []
         return file && file.status !== 'untracked' && file.status !== 'conflicted' ? kinds : []
       },
+      commentable: (item, side) => side === 'additions' || !sinceOf(item),
       comment(item: NoteItem, line: DiffLine, side, extend = false) {
         const number = side === 'additions' ? line.newNo : line.oldNo
         if (number === null) return
@@ -559,6 +616,7 @@ export default function Viewer() {
           const partial = live.startLine === live.endLine
           return `draft${partial ? markCols({ start: live.startLine, end: live.endLine, startCol: live.startCol, endCol: live.endCol }, number, length) : ''}`
         }
+        if (side === 'deletions' && sinceOf(item)) return ''
         const open = reviews.get().draft
         const draft =
           open && open.path === path && open.side === side
@@ -576,14 +634,9 @@ export default function Viewer() {
         if (file && hunk) void writes.perform(kind, file, { index, hunk })
       },
       expand(item, gap: Extract<DiffRow, { type: 'gap' }>) {
-        const path = item.fileDiff.name
-        setExpanded((prev) => new Map(prev).set(item.id, new Set([...(prev.get(item.id) ?? []), gap.before])))
-        if (contents.has(path)) return
-        const file = byPath.get(path)
-        api.content(target, 'new', { path, oldPath: file?.oldPath ?? null }).then(
-          (text) => setContents((prev) => new Map(prev).set(path, (text ?? '').split('\n'))),
-          () => {},
-        )
+        const key = gapsKey(item)
+        setExpanded((prev) => new Map(prev).set(key, new Set([...(prev.get(key) ?? []), gap.before])))
+        readLines(item.fileDiff.name)
       },
     }),
     [
@@ -593,11 +646,8 @@ export default function Viewer() {
       kinds,
       reviews,
       writes,
-      api,
-      target,
-      contents,
       setExpanded,
-      setContents,
+      readLines,
       loadSource,
       readUnchanged,
       sourcePath,
@@ -605,6 +655,8 @@ export default function Viewer() {
       selecting,
       blamed,
       blames,
+      sinceOf,
+      gapsKey,
     ],
   )
 
@@ -620,6 +672,7 @@ export default function Viewer() {
       const firstLine = item.fileDiff.hunks[0]?.additionStart ?? 1
       const collapsed = Boolean(item.collapsed)
       const reveal = () => revealFile(item.id)
+      const again = since.files.get(path)
       const toggle = () => {
         setToggled((prev) => new Map(prev).set(path, !collapsed))
         if (!collapsed) reveal()
@@ -631,6 +684,19 @@ export default function Viewer() {
             file={file}
             collapsed={collapsed}
             onToggle={toggle}
+            review={
+              again && again.diff !== 'reading'
+                ? {
+                    since: sinceOf(item),
+                    toggle: again.diff
+                      ? () => {
+                          sinceReview.toggle(path)
+                          reveal()
+                        }
+                      : undefined,
+                  }
+                : undefined
+            }
             onOpen={
               pull === null && file?.status !== 'deleted'
                 ? () => {
@@ -645,7 +711,8 @@ export default function Viewer() {
               onViewed={() => {
                 if (!file) return
                 const nowViewed = !viewedPaths(viewed.get(), target, files).has(file.path)
-                viewed.toggle(target, file)
+                const seen = sinceReview.onScreen(file)
+                viewed.toggle(target, seen)
                 // Marking viewed folds the file and unmarking opens it, whatever the chevron did before.
                 setToggled((prev) => {
                   if (!prev.has(path)) return prev
@@ -654,7 +721,8 @@ export default function Viewer() {
                   return next
                 })
                 // On a pull request the mark is GitHub's too, so it shows on github.com and comes back next time.
-                if (pull !== null) pullReview.setViewed(file.path, nowViewed).catch(() => {})
+                // GitHub only marks the latest version, so one seen before that is marked here alone.
+                if (pull !== null && seen === file) pullReview.setViewed(file.path, nowViewed).catch(() => {})
                 if (nowViewed) reveal()
               }}
               onHistory={() => fileHistory.set(path)}
@@ -699,6 +767,9 @@ export default function Viewer() {
       revealFile,
       blamed,
       blameFiles,
+      since,
+      sinceOf,
+      sinceReview,
     ],
   )
 

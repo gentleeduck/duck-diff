@@ -109,6 +109,9 @@ export const STATUS_MARK = Object.fromEntries(
   ]),
 ) as Record<FileStatus, { glyph: string; color: string; title: string }>
 
+// A file that changed after it was viewed, beside its git mark.
+export const SINCE_REVIEW = { glyph: '\uf441', color: 'var(--info)', title: 'Changed since review' }
+
 // highlight_git: a name takes its status's color; a special file keeps its underline under that color.
 export function fileLook(name: string, status: FileStatus | undefined): { color: string; underline: boolean } {
   const underline = isSpecialFile(name.split('/').pop() ?? name)

@@ -3,7 +3,7 @@ import { keepStore } from '../lib/kept'
 
 type Kept = Pick<
   AppContextValue,
-  'panel' | 'changesFolders' | 'fileHistory' | 'graphQuery' | 'symbol' | 'blameFiles' | 'reviews'
+  'panel' | 'changesFolders' | 'fileHistory' | 'graphQuery' | 'symbol' | 'blameFiles' | 'reviews' | 'sinceReview'
 >
 
 // The page's own stores, as a reload keeps them (lib/kept.ts).
@@ -43,6 +43,12 @@ export function keepPage(app: Kept): void {
     'blame-files',
     (paths) => [...paths],
     (kept) => new Set(kept),
+  )
+  keepStore(
+    app.sinceReview,
+    'since-review-full',
+    ({ full }) => [...full],
+    (kept, state) => ({ ...state, full: new Set(kept) }),
   )
   // The comment being written, with the comparison it is on so loading that comparison keeps it.
   keepStore(

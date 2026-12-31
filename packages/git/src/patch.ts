@@ -4,7 +4,7 @@ import { type DiffTarget, excludeArgs, headOrEmpty, pathArgs, readsWorkTree, tar
 
 type PatchFile = Pick<ChangedFile, 'path' | 'oldPath' | 'status'>
 
-const PATCH_FLAGS = ['--no-color', '--no-ext-diff', '-M', '--patch']
+export const PATCH_FLAGS = ['--no-color', '--no-ext-diff', '-M', '--patch']
 
 // Untracked files are not in any tree, so they are diffed against /dev/null; exit code 1 means "differs".
 async function patchCommand(repo: string, target: DiffTarget, file: PatchFile): Promise<[string[], RunOptions]> {

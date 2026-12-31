@@ -1,9 +1,9 @@
 import type { PullDetails } from '@duck-diff/protocol'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../../app/App'
 import type { GitHubApi } from '../../lib/api'
-import { fakeApi } from '../../test/fake-api'
+import { FILES, fakeApi, PATCH } from '../../test/fake-api'
 
 const author = { login: 'octo', avatarUrl: '' }
 const pull: PullDetails = {
@@ -362,6 +362,42 @@ describe('GitHub views', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/changes'))
     expect(decodeURIComponent(window.location.search)).toContain('refs/duck-diff/pr/7')
     expect(await screen.findByRole('tab', { name: '#7' })).toBeTruthy()
+  })
+
+  it('takes files viewed on GitHub as viewed at the version of the pull request, not of the diff before it', async () => {
+    let list: () => void = () => {}
+    const listed = new Promise<void>((resolve) => {
+      list = resolve
+    })
+    const reviewState = vi.fn(async () => ({ threads: [], viewed: ['a.ts'] }))
+    const api = fakeApi({
+      github: githubApi({ reviewState }),
+      files: async (target) => {
+        if (target.kind !== 'range') return FILES
+        await listed
+        return FILES.map((file) => ({ ...file, newSha: '9' }))
+      },
+      diff: async () => new Response(PATCH).body as ReadableStream<Uint8Array>,
+    })
+    window.history.replaceState(null, '', '/changes')
+    render(<App api={api} />)
+    // The working tree's diff is on screen when the pull request's opens.
+    await waitFor(() => expect(document.querySelector('[data-diff-view]')).toBeTruthy(), { timeout: 4000 })
+    const target = { kind: 'range', from: 'main', to: 'refs/duck-diff/pr/7', mode: 'merge-base' }
+    act(() => {
+      window.history.pushState(null, '', `/changes?target=${encodeURIComponent(JSON.stringify(target))}`)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await waitFor(() => expect(reviewState).toHaveBeenCalled())
+    const marks = () =>
+      Object.keys(localStorage)
+        .filter((key) => key.startsWith('duck-diff:viewed'))
+        .map((key) => localStorage.getItem(key) ?? '')
+        .join()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(marks()).not.toContain('a.ts@')
+    list()
+    await waitFor(() => expect(marks()).toContain('a.ts@9'))
   })
 
   it('changes the base by picking one of the remote branches', async () => {

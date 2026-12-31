@@ -106,6 +106,8 @@ interface FileTreeProps {
   paths: readonly string[]
   // Git state per path, when the file is changed in the current comparison.
   fileFor(path: string): ChangedFile | undefined
+  // One more mark after a file's git one.
+  markFor?(path: string): Mark | null
   selected: string | null
   onOpenFile(path: string): void
   // Folders start closed, as in a whole-repo tree; a changes tree opens everything.
@@ -123,6 +125,7 @@ export function FileTree({
   label,
   paths,
   fileFor,
+  markFor,
   selected,
   onOpenFile,
   collapsed = false,
@@ -163,7 +166,8 @@ export function FileTree({
   const lookFor = (row: Row): { marks: Mark[]; color: string } => {
     if (row.kind === 'file') {
       const status = fileFor(row.path)?.status
-      return { marks: status ? [STATUS_MARK[status]] : [], color: '' }
+      const extra = markFor?.(row.path)
+      return { marks: [...(status ? [STATUS_MARK[status]] : []), ...(extra ? [extra] : [])], color: '' }
     }
     return folderLooks.get(row.path) ?? folderLook([])
   }

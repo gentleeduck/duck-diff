@@ -197,6 +197,83 @@ test('the status bar stays one line with a long branch name, during a merge too'
   expect(await footer.evaluate(leaks)).toBe(false)
 })
 
+test('a file changed since its review keeps its path and every button in a small window', async ({
+  page,
+  app,
+  repo,
+}) => {
+  const path = 'apps/marketplace-api/src/modules/file-objects/client/file-objects.controller.ts'
+  repo.write(path, 'one\n')
+  await page.setViewportSize({ width: 900, height: 700 })
+  await page.goto(app.url)
+  const header = page.getByRole('button', { name: new RegExp(`^(Hide|Show) ${path}$`) }).locator('..')
+  const kept = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
+  await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  await kept
+  repo.write(path, 'one\ntwo\n')
+  await expect(header.getByRole('button', { name: 'Show the full diff' })).toBeVisible()
+  for (const width of [900, 1100, 1440]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect
+      .poll(async () => {
+        const viewed = header.getByRole('checkbox', { name: 'Viewed' })
+        const name = header.getByRole('button', { name: path, exact: true })
+        const [row, last, text] = await Promise.all([header.boundingBox(), viewed.boundingBox(), name.boundingBox()])
+        return row && last && text && { inside: last.x + last.width <= row.x + row.width, path: text.width > 90 }
+      }, `at ${width}`)
+      .toEqual({ inside: true, path: true })
+  }
+})
+
+test('the compare bar always counts what changed, and the names beside it give way first', async ({
+  page,
+  app,
+  repo,
+}) => {
+  repo.commit('work in progress')
+  repo.git('branch', 'origin-dev')
+  repo.git('branch', LONG_BRANCH)
+  repo.git('checkout', '-q', '-b', 'someone/a-branch-name-that-fills-the-branch-menu')
+  for (let i = 0; i < 80; i++) repo.write(`src/f${i}.ts`, 'x\n'.repeat(212))
+  repo.commit('many files')
+  const bar = page.locator('header h1').locator('..')
+  const counts = bar.locator('p')
+  // The least width of each part in view, in order, and whether one is cut off or drawn over the next.
+  const parts = () =>
+    bar.evaluate((element) => {
+      const end = element.getBoundingClientRect().right
+      const boxes = [...element.querySelectorAll('h1 button, button[aria-label="Show every file"], p')].map((part) =>
+        part.getBoundingClientRect(),
+      )
+      return {
+        names: Math.min(...boxes.slice(0, 2).map((box) => box.width)) >= 48,
+        apart: boxes.every((box, i) => box.width > 0 && box.right <= (boxes[i + 1]?.left ?? end + 1)),
+      }
+    })
+  const open = (target: object) => page.goto(`${app.url}&target=${encodeURIComponent(JSON.stringify(target))}`)
+
+  await open({ kind: 'local', base: 'origin-dev' })
+  for (const width of [800, 900, 1088, 1200, 1280, 1400, 1500, 1640, 1920]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(counts, `at ${width}`).toBeVisible()
+    await expect(counts).toContainText('+16960')
+    await expect.poll(parts, `at ${width}`).toEqual({ names: true, apart: true })
+    // Names of an everyday length read in full on all but a small window.
+    if (width < 1088) continue
+    for (const name of ['origin-dev', 'working tree']) {
+      expect(await bar.getByText(name, { exact: true }).evaluate(fits), `${name} at ${width}`).toBe(true)
+    }
+  }
+
+  await open({ kind: 'range', from: LONG_BRANCH, to: 'HEAD', mode: 'two-dot', path: 'src/f1.ts' })
+  await expect(bar.getByRole('button', { name: 'Show every file' })).toBeVisible()
+  for (const width of [800, 900, 1200, 1400]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect(counts, `at ${width}`).toBeVisible()
+    await expect.poll(async () => (await parts()).apart, `with a path at ${width}`).toBe(true)
+  }
+})
+
 test('the commit panel keeps its close button and its details inside a narrow window', async ({ page, app, repo }) => {
   repo.commit('work in progress')
   await page.setViewportSize({ width: 900, height: 700 })
@@ -235,6 +312,108 @@ test('the merge columns name each side inside its own column', async ({ page, ap
   const heads = page.getByText('Current change', { exact: true }).locator('xpath=../..').locator('> *')
   await expect(heads).toHaveCount(3)
   expect(await heads.first().locator('..').evaluate(leaks)).toBe(false)
+})
+
+// Text cut to a few lines that still shows the top of the next one under them.
+const peeks = (root: Element) =>
+  [...root.querySelectorAll('*')].some((element) => {
+    const lines = Number(getComputedStyle(element).webkitLineClamp)
+    if (!(lines > 0)) return false
+    const bottom = element.getBoundingClientRect().bottom
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const shown = [...range.getClientRects()].filter((rect) => rect.top < bottom - 1)
+    return new Set(shown.map((rect) => Math.round(rect.top))).size > lines
+  })
+
+// Whether an element's text has room for all of it.
+const fits = (element: Element) => {
+  const range = document.createRange()
+  range.selectNodeContents(element)
+  return range.getBoundingClientRect().width <= element.getBoundingClientRect().width
+}
+
+test('the comments panel keeps long paths, branch names and comments inside it', async ({ page, app, repo }) => {
+  const deep = 'apps/marketplace-api/src/modules/file-objects/client/file-objects.controller.ts'
+  const body = 'no this should be like ~/modules/auth which is cleaner and keeps the names they had before. '.repeat(3)
+  const comment = (path: string) =>
+    page.evaluate(
+      (data) =>
+        fetch('/api/reviews', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(data),
+        }).then((response) => response.ok),
+      { target: { kind: 'local' }, path, side: 'additions', line: 1, lineHash: 'gone', body },
+    )
+  repo.commit('work in progress')
+  repo.git('checkout', '-q', '-b', LONG_BRANCH)
+  await page.setViewportSize({ width: 900, height: 700 })
+  await page.goto(app.url)
+  expect(await comment(deep)).toBe(true)
+  // Deleted outside duck-diff, its comment is left without a branch.
+  repo.git('checkout', '-q', 'main')
+  repo.git('branch', '-q', '-D', LONG_BRANCH)
+  expect(await comment(deep)).toBe(true)
+  expect(await comment('a-file-name-with-no-folder-that-is-long-enough-to-fill-the-panel.ts')).toBe(true)
+
+  await page.reload()
+  await page.getByRole('button', { name: /^Comments/ }).click()
+  const panel = page.getByRole('dialog', { name: 'Comments' })
+  await expect(panel.getByText('From deleted branches')).toBeVisible()
+  expect(await panel.evaluate(leaks)).toBe(false)
+  expect(await panel.evaluate(peeks)).toBe(false)
+  // Nothing in it scrolls sideways: a path too long is cut short in its own line, keeping the file's name.
+  const list = panel.locator('.overflow-y-auto')
+  expect(await list.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  for (const name of [deep, LONG_BRANCH]) {
+    const label = panel.getByTitle(name).first()
+    await expect(label).toBeVisible()
+    expect((await label.boundingBox())?.height).toBeLessThan(30)
+  }
+  const name = panel.getByText('file-objects.controller.ts', { exact: true }).first()
+  await expect(name).toBeVisible()
+  // Measured on the text itself: a cut of a fraction of a pixel still ends it in an ellipsis.
+  expect(await name.evaluate(fits)).toBe(true)
+  expect((await panel.getByText('From deleted branches').boundingBox())?.height).toBeLessThan(30)
+  const box = await panel.boundingBox()
+  for (const action of ['Move all here', 'Delete all']) {
+    const button = await panel.getByRole('button', { name: action }).boundingBox()
+    expect(box && button && button.x + button.width <= box.x + box.width).toBe(true)
+  }
+})
+
+test('a commit with long branch and tag names keeps them inside its row', async ({ page, app, repo }) => {
+  repo.commit('work in progress')
+  repo.git('tag', 'v1.2.3-a-long-tag-name-for-the-release-candidate-that-keeps-going')
+  repo.git('checkout', '-q', '-b', LONG_BRANCH)
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await page.goto(`${app.url}&view=graph`)
+  await page.getByText('work in progress').first().click()
+  await expect(page.getByRole('complementary', { name: 'Commit' })).toBeVisible()
+  const list = page.getByRole('listbox', { name: 'Commits' })
+  await expect(list.getByText(LONG_BRANCH).first()).toBeVisible()
+  expect(await list.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  expect(await list.evaluate(leaks)).toBe(false)
+  // Narrower, with no room for the refs at all, the list still never scrolls sideways.
+  await page.setViewportSize({ width: 900, height: 700 })
+  await expect.poll(() => list.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  expect(await list.evaluate(leaks)).toBe(false)
+})
+
+test('the branch picker keeps each long name on one line', async ({ page, app, repo }) => {
+  repo.commit('work in progress')
+  repo.git('tag', 'v1.2.3-a-long-tag-name-for-the-release-candidate-that-keeps-going')
+  repo.git('branch', LONG_BRANCH)
+  await page.setViewportSize({ width: 900, height: 700 })
+  await page.goto(app.url)
+  await page.getByRole('button', { name: /^Compare from / }).click()
+  for (const name of [LONG_BRANCH, 'v1.2.3-a-long-tag-name-for-the-release-candidate-that-keeps-going']) {
+    const option = page.getByRole('option').filter({ hasText: name })
+    await expect(option).toBeVisible()
+    expect((await option.boundingBox())?.height).toBeLessThan(40)
+    expect(await option.evaluate(leaks)).toBe(false)
+  }
 })
 
 test('a file name too long for the tree ends in an ellipsis', async ({ page, app, repo }) => {

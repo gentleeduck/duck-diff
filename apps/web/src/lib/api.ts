@@ -98,6 +98,10 @@ import {
   type SecurityAlert,
   type SecurityAlerts,
   SecurityAlertsSchema,
+  SINCE_REVIEWED_MAX,
+  type SinceReviewed,
+  type SinceReviewedFile,
+  SinceReviewedSchema,
   type Submodule,
   SubmoduleSchema,
   type SymbolResult,
@@ -155,6 +159,9 @@ export interface Api {
   open(path: string, line: number, editor?: EditorChoice): Promise<OpenResult>
   write(request: WriteRequest): Promise<void>
   undo(): Promise<UndoResult>
+  // Keeps the version of a file marked viewed, and reads what changed after the versions kept, in the order asked.
+  keepReviewed(target: DiffTarget, path: string, sha: string): Promise<void>
+  sinceReviewed(target: DiffTarget, files: SinceReviewedFile[]): Promise<SinceReviewed>
   reviews(target: DiffTarget): Promise<ReviewComment[]>
   // One comment (by id) or all of them, with the files, lines and code they are on, as text to give an AI.
   reviewPrompt(target: DiffTarget, id?: string): Promise<string>
@@ -623,6 +630,15 @@ export function createApi(fetcher: typeof fetch = fetch, base = ''): Api {
     jobOutput: async (id) => (await request(`/api/jobs/${encodeURIComponent(id)}/output`)).text(),
     commit: (sha) => json(`/api/commit?sha=${encodeURIComponent(sha)}`, CommitDetailsSchema),
     commitStat: (sha) => json(`/api/commit-stat?sha=${encodeURIComponent(sha)}`, CommitStatSchema),
+    keepReviewed: (target, path, sha) => post('/api/reviewed', { target, path, sha }),
+    async sinceReviewed(target, files) {
+      const diffs: SinceReviewed = []
+      for (let at = 0; at < files.length; at += SINCE_REVIEWED_MAX) {
+        const batch = files.slice(at, at + SINCE_REVIEWED_MAX)
+        diffs.push(...(await send('POST', '/api/reviewed/since', { target, files: batch }, SinceReviewedSchema)))
+      }
+      return diffs
+    },
     reviews: (target) => json(`/api/reviews?target=${encodeTarget(target)}`, z.array(ReviewCommentSchema)),
     reviewPrompt: async (target, id) =>
       (

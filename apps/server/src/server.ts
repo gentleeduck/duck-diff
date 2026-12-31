@@ -1,7 +1,9 @@
 import { basename, join } from 'node:path'
 import {
   blame,
+  diffSinceReviewed,
   duckHome,
+  keepReviewed,
   lastMessage,
   listRemotes,
   listSubmodules,
@@ -17,11 +19,14 @@ import {
   ClientMessageSchema,
   CreateReviewSchema,
   decodeTarget,
+  KeepReviewedSchema,
   LspQuerySchema,
   NavigateRequestSchema,
   OpenRepoSchema,
   OpenRequestSchema,
   ReviewIdsSchema,
+  type SinceReviewed,
+  SinceReviewedRequestSchema,
   ToolFinishSchema,
   targetKey,
   UpdateReviewSchema,
@@ -136,6 +141,7 @@ const PtyMessageSchema = z.discriminatedUnion('type', [
 const DEFAULT_IDLE_MS = 600_000
 const HAND_OVER_WAIT_MS = 120_000
 const MAX_QUERIES_BYTES = 20 * 1024 * 1024
+const SINCE_AT_ONCE = 8
 const MAX_TOKENS_BYTES = 2 * 1024 * 1024
 const SavedTokensSchema = z.object({ key: z.string().max(4000), tokens: z.record(z.string(), z.unknown()) })
 const StateChangesSchema = z.object({ changes: z.record(z.string().max(200), z.string().max(1_000_000).nullable()) })
@@ -351,6 +357,23 @@ export async function createServer(options: ServerOptions): Promise<RunningServe
             notify('reviews')
             return new Response(null, { status: 204 })
           }
+        }
+        if (url.pathname === '/api/reviewed' && request.method === 'POST') {
+          const { target, ...file } = KeepReviewedSchema.parse(await request.json())
+          await keepReviewed(repo, target, file, options.dataDir)
+          return new Response(null, { status: 204 })
+        }
+        if (url.pathname === '/api/reviewed/since' && request.method === 'POST') {
+          const { target, files } = SinceReviewedRequestSchema.parse(await request.json())
+          const diffs: SinceReviewed = []
+          for (let at = 0; at < files.length; at += SINCE_AT_ONCE) {
+            const read = files
+              .slice(at, at + SINCE_AT_ONCE)
+              // One file git cannot compare any more leaves the others theirs.
+              .map((file) => diffSinceReviewed(repo, target, file, options.dataDir).catch(() => null))
+            diffs.push(...(await Promise.all(read)))
+          }
+          return Response.json(diffs)
         }
         if (url.pathname === '/api/repos') {
           if (request.method === 'POST') {

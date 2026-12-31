@@ -209,6 +209,156 @@ test('a viewed file that changes again opens and counts as not viewed', async ({
   await expect(page.getByRole('checkbox', { name: 'Viewed' }).first()).toHaveAttribute('aria-checked', 'false')
 })
 
+const numbered = (change: Record<number, string>) =>
+  `${Array.from({ length: 60 }, (_, i) => change[i] ?? `export const line${i} = ${i}`).join('\n')}\n`
+
+test('a file edited after it was viewed shows only what is new, and its full diff on request', async ({
+  page,
+  app,
+  repo,
+}) => {
+  repo.write('long.ts', numbered({}))
+  repo.commit('long')
+  repo.write('long.ts', numbered({ 5: 'export const line5 = "reviewed"' }))
+  await page.goto(app.url)
+  const main = page.getByRole('main')
+  const header = page.getByRole('button', { name: /^(Hide|Show) long\.ts$/ }).locator('..')
+  await expect(main).toContainText('line5 = "reviewed"')
+  const kept = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
+  await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  expect((await kept).status()).toBe(204)
+  await expect(page.getByText('Changed since review')).toHaveCount(0)
+
+  const edited = { 5: 'export const line5 = "reviewed"', 40: 'export const line40 = "new"' }
+  repo.write('long.ts', numbered(edited))
+  await expect(main).toContainText('line40 = "new"')
+  await expect(main).not.toContainText('line5 = "reviewed"')
+  await expect(header).toContainText('Changed since review')
+  await expect(header).toContainText('+1 -1')
+  await expect(page.getByRole('treeitem', { name: /long\.ts/ })).toHaveAttribute('title', /Changed since review/)
+  await expect(page.getByRole('button', { name: /viewed/ }).filter({ hasText: '1 changed since' })).toBeVisible()
+
+  await header.getByRole('button', { name: 'Show the full diff' }).click()
+  await expect(main).toContainText('line5 = "reviewed"')
+  await expect(main).toContainText('line40 = "new"')
+  await expect(header).toContainText('+2 -2')
+  // The choice outlives a reload, and the way back is there too.
+  await page.reload()
+  await expect(main).toContainText('line5 = "reviewed"')
+  await header.getByRole('button', { name: 'Show only what changed since your review' }).click()
+  await expect(main).not.toContainText('line5 = "reviewed"')
+
+  // Viewed again, the next edit is compared with this version.
+  const keptAgain = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
+  await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  await keptAgain
+  await expect(page.getByRole('button', { name: 'Show long.ts' })).toBeVisible()
+  repo.write('long.ts', numbered({ ...edited, 20: 'export const line20 = "newer"' }))
+  await expect(main).toContainText('line20 = "newer"')
+  await expect(main).not.toContainText('line40 = "new"')
+})
+
+test('a commit pushed to a branch after its review shows alone', async ({ page, app, repo }) => {
+  repo.git('checkout', '-q', '--', '.')
+  repo.write('long.ts', numbered({}))
+  repo.commit('long')
+  repo.git('switch', '-q', '-c', 'feature')
+  repo.write('long.ts', numbered({ 5: 'export const line5 = "reviewed"' }))
+  repo.commit('first')
+  const target = { kind: 'range', from: 'main', to: 'feature', mode: 'merge-base' }
+  await page.goto(`${app.url}&target=${encodeURIComponent(JSON.stringify(target))}`)
+  const main = page.getByRole('main')
+  const header = page.getByRole('button', { name: /^(Hide|Show) long\.ts$/ }).locator('..')
+  const kept = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
+  await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  await kept
+  repo.write('long.ts', numbered({ 5: 'export const line5 = "reviewed"', 40: 'export const line40 = "new"' }))
+  repo.commit('second')
+  await expect(main).toContainText('line40 = "new"')
+  await expect(main).not.toContainText('line5 = "reviewed"')
+  await expect(header).toContainText('Changed since review')
+})
+
+test('what changed since a review opens its gaps on the file as it is now', async ({ page, app, repo }) => {
+  repo.write('long.ts', numbered({}))
+  repo.commit('long')
+  repo.write('long.ts', numbered({ 5: 'export const line5 = "reviewed"' }))
+  await page.goto(app.url)
+  const main = page.getByRole('main')
+  await page.getByRole('button', { name: 'Diff settings' }).click()
+  await page.getByRole('switch', { name: 'Show unchanged lines' }).click()
+  await page.keyboard.press('Escape')
+  await expect(main).toContainText('line30 = 30')
+  const header = page.getByRole('button', { name: /^(Hide|Show) long\.ts$/ }).locator('..')
+  const kept = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
+  await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  await kept
+
+  // Two lines more at the top move every line under them.
+  repo.write('long.ts', `// one\n// two\n${numbered({ 5: 'export const line5 = "reviewed"' })}`)
+  await expect(header).toContainText('Changed since review')
+  const line = main.locator('[data-line="13"][data-side="additions"]').first()
+  await expect(line).toContainText('line10 = 10')
+})
+
+test('a comment the new changes leave out is opened in the full diff', async ({ page, app, repo }) => {
+  repo.write('long.ts', numbered({}))
+  repo.commit('long')
+  repo.write('long.ts', numbered({ 5: 'export const line5 = "reviewed"' }))
+  await page.goto(app.url)
+  const main = page.getByRole('main')
+  const header = page.getByRole('button', { name: /^(Hide|Show) long\.ts$/ }).locator('..')
+  const button = page.getByRole('button', { name: 'Comment on line' })
+  await expect(async () => {
+    await page.mouse.move(0, 0)
+    await main.getByText('export const line5 = "reviewed"').last().hover()
+    await button.click({ timeout: 1000 })
+  }).toPass()
+  await page.getByRole('textbox', { name: 'New comment' }).fill('Why a string?')
+  await page.getByRole('button', { name: 'Save comment' }).click()
+  await expect(page.getByRole('textbox', { name: 'New comment' })).toBeHidden()
+  const kept = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
+  await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  await kept
+
+  const edited = { 5: 'export const line5 = "reviewed"', 40: 'export const line40 = "new"' }
+  repo.write('long.ts', numbered(edited))
+  await expect(main).toContainText('line40 = "new"')
+  await expect(main.getByText('Why a string?')).toHaveCount(0)
+  await page.getByRole('button', { name: /^Comments/ }).click()
+  await page.getByRole('dialog').getByText('Why a string?').click()
+  await expect(main.getByText('Why a string?')).toBeVisible()
+  await expect(header.getByRole('button', { name: 'Show only what changed since your review' })).toBeVisible()
+})
+
+test('a change is never staged from the view of what is new since a review', async ({ page, app, repo }) => {
+  repo.write('long.ts', numbered({}))
+  repo.commit('long')
+  repo.write('long.ts', numbered({ 5: 'export const line5 = "reviewed"' }))
+  await page.goto(`${app.url}&target=${encodeURIComponent('{"kind":"unstaged"}')}`)
+  const main = page.getByRole('main')
+  const header = page.getByRole('button', { name: /^(Hide|Show) long\.ts$/ }).locator('..')
+  const kept = page.waitForResponse((response) => response.url().endsWith('/api/reviewed'))
+  await header.getByRole('checkbox', { name: 'Viewed' }).click()
+  await kept
+  repo.write('long.ts', numbered({ 5: 'export const line5 = "reviewed"', 40: 'export const line40 = "new"' }))
+  await expect(main).toContainText('line40 = "new"')
+
+  await main.getByText('export const line40 = "new"').last().hover()
+  await expect(page.getByRole('button', { name: 'Comment on line' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stage change' })).toHaveCount(0)
+  await main.focus()
+  await page.keyboard.press('s')
+  await expect(page.getByText('This file shows only what changed since your review')).toBeVisible()
+  expect(repo.git('diff', '--cached', '--name-only')).toBe('')
+
+  await page.keyboard.press('Shift+V')
+  await expect(main).toContainText('line5 = "reviewed"')
+  await page.keyboard.press('s')
+  await expect.poll(() => repo.git('diff', '--cached')).toContain('line5 = "reviewed"')
+  expect(repo.git('diff', '--cached')).not.toContain('line40 = "new"')
+})
+
 test('Show unchanged lines opens every gap in the diff', async ({ page, app, repo }) => {
   const lines = Array.from({ length: 80 }, (_, i) => `export const line${i} = ${i}`)
   repo.write('long.ts', `${lines.join('\n')}\n`)

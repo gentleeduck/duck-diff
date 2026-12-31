@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FILES, fakeApi, PATCH } from '../../test/fake-api'
-import { createSession } from '../session'
+import { createSession, ownFiles } from '../session'
 
 describe('session', () => {
+  afterEach(() => void vi.useRealTimers())
+
   it('draws the diff that came with the page before asking for anything', () => {
     let asked = 0
     const api = fakeApi({
@@ -62,6 +64,33 @@ describe('session', () => {
     expect(session.get()).toMatchObject({ status: 'error', files: [], items: [] })
   })
 
+  it('has no files of its own while a comparison opens, even over one still streaming', async () => {
+    let answer: (files: typeof FILES) => void = () => {}
+    const session = createSession(
+      fakeApi({
+        files: async (target) =>
+          target.kind === 'staged' ? new Promise<typeof FILES>((resolve) => (answer = resolve)) : FILES,
+        diff: async (target) =>
+          target.kind === 'staged'
+            ? (new Response(PATCH).body as ReadableStream<Uint8Array>)
+            : new ReadableStream<Uint8Array>({
+                start: (controller) => controller.enqueue(new TextEncoder().encode(PATCH)),
+              }),
+      }),
+      { kind: 'local' },
+    )
+    void session.load({ kind: 'local' })
+    await expect.poll(() => session.get().streaming).toBe(true)
+    expect(ownFiles(session.get())).toBe(FILES)
+    const opening = session.load({ kind: 'staged' })
+    expect(session.get().files).toBe(FILES)
+    expect(ownFiles(session.get())).toBeNull()
+    const staged = FILES.slice(0, 1)
+    answer(staged)
+    await opening
+    expect(ownFiles(session.get())).toBe(staged)
+  })
+
   it('drops a load that a newer load replaced', async () => {
     let release: () => void = () => {}
     const slow = new Promise<void>((resolve) => {
@@ -111,6 +140,80 @@ describe('session', () => {
     expect(session.get().items.map((i) => i.id)).toEqual(['diff:a.ts', 'diff:b.ts'])
     expect(seen.some((count) => count === 1)).toBe(true)
   })
+  it('leaves the error alone when the stream breaks with a batch of files still waiting', async () => {
+    const encoder = new TextEncoder()
+    let sent = false
+    const session = createSession(
+      fakeApi({
+        diff: async () =>
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent) return controller.error(new Error('cut off'))
+              sent = true
+              // The third header lets the second file through, which waits for the next batch.
+              controller.enqueue(encoder.encode(`${PATCH}diff --git a/c.ts b/c.ts\n`))
+            },
+          }),
+      }),
+      { kind: 'local' },
+    )
+    await session.load({ kind: 'local' })
+    const failed = session.get()
+    expect(failed).toMatchObject({ status: 'error', error: 'cut off' })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(session.get()).toBe(failed)
+  })
+
+  it('publishes a long stream in a few growing batches, not every file again each 50 ms', async () => {
+    vi.useFakeTimers()
+    const encoder = new TextEncoder()
+    const file = (i: number) =>
+      `diff --git a/f${i}.ts b/f${i}.ts\nindex 1..2 100644\n--- a/f${i}.ts\n+++ b/f${i}.ts\n@@ -1 +1 @@\n-a\n+b\n`
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (let i = 0; i < 60; i++) {
+          controller.enqueue(encoder.encode(file(i)))
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        controller.close()
+      },
+    })
+    const session = createSession(fakeApi({ diff: async () => body }), { kind: 'local' })
+    const published: number[] = []
+    session.subscribe(() => {
+      if (session.get().streaming) published.push(session.get().items.length)
+    })
+    const loading = session.load({ kind: 'local' })
+    await vi.advanceTimersByTimeAsync(2000)
+    await loading
+    expect(session.get().items).toHaveLength(60)
+    expect(published[0]).toBe(1)
+    expect(published.length).toBeLessThanOrEqual(5)
+  })
+
+  // Generated bundles can hold megabytes in a few thousand lines, which no one reads in a diff.
+  it('folds a file whose patch is huge even when it has few lines', async () => {
+    const huge = `diff --git a/b.ts b/b.ts\nindex 3..4 100644\n--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-${'c'.repeat(2 << 20)}\n+d\n`
+    const patch = PATCH.split(/(?=diff --git a\/b)/)[0] + huge
+    const session = createSession(
+      fakeApi({
+        diff: async () =>
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode(patch))
+              controller.close()
+            },
+          }),
+      }),
+      { kind: 'local' },
+    )
+    await session.load({ kind: 'local' })
+    expect(session.get().items.map((item) => [item.id, Boolean(item.collapsed)])).toEqual([
+      ['diff:a.ts', false],
+      ['diff:b.ts', true],
+    ])
+  })
+
   it('keeps unchanged items identical across a reload so the viewer skips them', async () => {
     let files = FILES
     const session = createSession(fakeApi({ files: async () => files }), { kind: 'local' })

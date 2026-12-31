@@ -18,6 +18,7 @@ import { ask } from '../app/Ask'
 import { COPIED, useCopy } from '../app/CopyTool'
 import { COUNT, ICON_ONLY, LABEL } from '../app/fit'
 import { IconTool } from '../app/IconTool'
+import { PathLabel } from '../app/PathLabel'
 import { useGit } from '../git/GitProvider'
 import { useSession } from '../hooks/useSession'
 import { itemId } from '../lib/items'
@@ -34,7 +35,7 @@ const selectTarget = (state: ReviewsState) => state.target
 const fromDeleted = (count: number) => `${count} from ${count === 1 ? 'a deleted branch' : 'deleted branches'}`
 
 export function CommentsSheet() {
-  const { api, reviews, viewer, queries } = useApp()
+  const { api, reviews, viewer, queries, sinceReview } = useApp()
   const orphaned = useQuery(queries.git.reviewOverview()).data?.orphaned ?? []
   const branch = useGit().status?.branch ?? null
   const items = useSession(selectItems)
@@ -60,10 +61,14 @@ export function CommentsSheet() {
 
   const jump = (path: string, anchored: Anchored) => {
     setOpen(false)
-    viewer.current?.scrollTo(
-      anchored.outdated
-        ? { type: 'item', id: itemId(path), align: 'start' }
-        : { type: 'line', id: itemId(path), lineNumber: anchored.line, side: anchored.comment.side, align: 'center' },
+    if (!anchored.outdated) sinceReview.showLine(path, anchored.comment.side, anchored.line)
+    // Once the page has the file's full diff, when that is where the line is.
+    requestAnimationFrame(() =>
+      viewer.current?.scrollTo(
+        anchored.outdated
+          ? { type: 'item', id: itemId(path), align: 'start' }
+          : { type: 'line', id: itemId(path), lineNumber: anchored.line, side: anchored.comment.side, align: 'center' },
+      ),
     )
   }
 
@@ -141,7 +146,9 @@ export function CommentsSheet() {
         <div className="-mx-2 flex-1 overflow-y-auto">
           {groups.map(([path, entries]) => (
             <section key={path} className="mb-4">
-              <h3 className="px-2 pb-1 font-mono text-muted-foreground">{path}</h3>
+              <h3 className="px-2 pb-1 font-mono text-muted-foreground">
+                <PathLabel path={path} />
+              </h3>
               <ul>
                 {entries.map((anchored) => (
                   <li key={anchored.comment.id} className="flex items-start gap-1">
@@ -195,28 +202,32 @@ function Orphaned({
       .catch((error: Error) => toast.error('Could not move the comments', { description: error.message }))
   return (
     <section aria-labelledby={heading} className="mt-2 border-border border-t pt-3">
-      <div className="flex items-center gap-2 px-2 pb-1">
-        <h3 id={heading} className="flex-1 text-warning">
+      {/* Short of room, the buttons go under the heading together rather than squeezing it. */}
+      <div className="flex flex-wrap items-center gap-2 px-2 pb-1">
+        <h3 id={heading} className="flex-1 whitespace-nowrap text-warning">
           From deleted branches
         </h3>
-        {branch ? (
-          <Button size="sm" variant="outline" onClick={() => void move(comments.map((entry) => entry.id))}>
-            <ArrowRightLeft />
-            Move all here
+        <div className="flex gap-2">
+          {branch ? (
+            <Button size="sm" variant="outline" onClick={() => void move(comments.map((entry) => entry.id))}>
+              <ArrowRightLeft />
+              Move all here
+            </Button>
+          ) : null}
+          <Button size="sm" variant="outline" onClick={onClear}>
+            <Trash2 />
+            Delete all
           </Button>
-        ) : null}
-        <Button size="sm" variant="outline" onClick={onClear}>
-          <Trash2 />
-          Delete all
-        </Button>
+        </div>
       </div>
       <ul>
         {comments.map((comment) => (
           <li key={comment.id} className="flex items-start gap-1 px-2 py-1.5">
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-muted-foreground">
-                <span className="font-mono">{comment.missing.join(', ')}</span>, {comment.path}
+              <span title={comment.missing.join(', ')} className="truncate font-mono text-muted-foreground">
+                {comment.missing.join(', ')}
               </span>
+              <PathLabel path={comment.path} className="font-mono text-muted-foreground" />
               <span className="line-clamp-2 whitespace-normal text-foreground">{comment.body}</span>
             </div>
             {branch ? (

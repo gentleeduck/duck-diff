@@ -7,12 +7,18 @@ import { createPatchSplitter, readPatchStream } from '../lib/patch-stream'
 import { createStore, type Store } from '../lib/store'
 import { isImage } from '../viewer/file-info'
 
-// Binary, generated and huge diffs start folded so opening a large comparison stays fast.
+// Binary, generated and huge diffs start folded so opening a large comparison stays fast. A generated bundle
+// can hold megabytes in a few thousand lines, so size counts as well as lines.
 const COLLAPSE_LINES = 5000
-function shouldCollapse(file: ChangedFile): boolean {
+const COLLAPSE_CHARS = 1 << 20
+export function shouldCollapse(file: ChangedFile, text: string): boolean {
   // Images stay open: their preview is the useful part.
   if (file.binary) return !isImage(file.path)
-  return Boolean(file.generated) || (file.additions ?? 0) + (file.deletions ?? 0) > COLLAPSE_LINES
+  return (
+    Boolean(file.generated) ||
+    (file.additions ?? 0) + (file.deletions ?? 0) > COLLAPSE_LINES ||
+    text.length > COLLAPSE_CHARS
+  )
 }
 
 export interface SessionState {
@@ -55,7 +61,7 @@ function itemFor(
   const file = byPath.get(item.fileDiff.name)
   if (file) {
     item.fileDiff.cacheKey = cacheKeyFor(file)
-    item.collapsed = shouldCollapse(file)
+    item.collapsed = shouldCollapse(file, text)
   }
   const before = previous.get(item.id)
   return file && before && before.fileDiff.cacheKey === item.fileDiff.cacheKey ? before : item
@@ -79,6 +85,10 @@ export function readSeed(): Seed | null {
     return null
   }
 }
+
+// The files of the comparison shown, or null while it opens and the list is still that of the one before it.
+export const ownFiles = ({ status, streaming, files }: SessionState): ChangedFile[] | null =>
+  status === 'loading' && !streaming ? null : files
 
 export function createSession(api: Api, initial: DiffTarget, seed: Seed | null = null): Session {
   const store = createStore<SessionState>({
@@ -116,25 +126,31 @@ export function createSession(api: Api, initial: DiffTarget, seed: Seed | null =
     const previous = new Map(reuse.map((item) => [item.id, item]))
     const items: CodeViewDiffItem<undefined>[] = []
     let flushTimer: ReturnType<typeof setTimeout> | null = null
-    // The first file is published at once so something paints early; after that, 50 ms batches let files
-    // appear while git is still streaming without a render per file.
+    // The first file is published at once so something paints early; after that, files appear in batches
+    // while git is still streaming. Each publish lays out every file so far, so the wait doubles each time.
+    let wait = 50
     const flush = () => {
       flushTimer = null
+      wait = Math.min(wait * 2, 1000)
       if (!signal.aborted) onPartial?.(files, [...items])
     }
-    await readPatchStream(
-      await diffBody,
-      (text) => {
-        const item = itemFor(text, byPath, previous)
-        if (!item) return
-        items.push(item)
-        if (!onPartial) return
-        if (items.length === 1) flush()
-        else flushTimer ??= setTimeout(flush, 50)
-      },
-      signal,
-    )
-    if (flushTimer) clearTimeout(flushTimer)
+    try {
+      await readPatchStream(
+        await diffBody,
+        (text) => {
+          const item = itemFor(text, byPath, previous)
+          if (!item) return
+          items.push(item)
+          if (!onPartial) return
+          if (items.length === 1) flush()
+          else flushTimer ??= setTimeout(flush, wait)
+        },
+        signal,
+      )
+    } finally {
+      // Also when the stream breaks: a batch still waiting would put its files back over the error.
+      if (flushTimer) clearTimeout(flushTimer)
+    }
     if (signal.aborted) return null
     const value = { files, items, loadedAt: Date.now() }
     keep(target, value)
@@ -165,7 +181,7 @@ export function createSession(api: Api, initial: DiffTarget, seed: Seed | null =
       // Seen before: shown at once, then refreshed quietly unless it cannot have changed.
       store.set((prev) => ({ ...prev, target, ...memory, status: 'ready', error: null, streaming: false }))
       if (fixed(target)) return
-    } else store.set((prev) => ({ ...prev, target, status: 'loading', error: null }))
+    } else store.set((prev) => ({ ...prev, target, status: 'loading', error: null, streaming: false }))
     try {
       // A quiet refresh swaps the new diff in once at the end instead of growing it file by file.
       const partial = memory
