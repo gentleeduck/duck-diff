@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.6
 
 - A file edited after you marked it viewed shows only what changed since then, with Changed since review in its header,
   a mark in the tree and a count beside the files viewed. Full diff (or Shift V) shows the whole diff and Only new goes
