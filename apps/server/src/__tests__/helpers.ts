@@ -23,6 +23,14 @@ export function testPort(): number {
   }
 }
 
+export async function waitFor(check: () => boolean, ms = 2000) {
+  const end = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out')
+    await Bun.sleep(20)
+  }
+}
+
 export async function startFixture(setup: (repo: TestRepo) => void, watch = false): Promise<Fixture> {
   const repo = createRepo()
   setup(repo)
