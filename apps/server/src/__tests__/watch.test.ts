@@ -137,6 +137,25 @@ describe('watchRepo', () => {
     expect(reasons).toContain('worktree')
   })
 
+  it('says nothing once stopped, even halfway through folders just made', async () => {
+    repo = createRepo()
+    repo.commit('base')
+    let stopped = false
+    const late: string[] = []
+    for (const delay of [1, 3, 6, 10, 15, 25]) {
+      stopped = false
+      const watching = watchRepo(repo.path, (reason) => stopped && late.push(`${reason} after ${delay} ms`), 5)
+      stop = watching
+      await watching.ready
+      mkdirSync(join(repo.path, `made${delay}/b/c/d/e`), { recursive: true })
+      await Bun.sleep(delay)
+      watching()
+      stopped = true
+      await Bun.sleep(150)
+    }
+    expect(late).toEqual([])
+  })
+
   it('stays out of the .git of a repository made inside this one', async () => {
     repo = createRepo()
     repo.commit('base')

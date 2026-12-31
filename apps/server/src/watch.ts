@@ -56,7 +56,7 @@ export function watchRepo(repo: string, onChange: (reason: RepoChange) => void, 
 
   const report = (relative: string) => {
     const reason = classifyPath(relative)
-    if (!reason) return
+    if (!reason || closed) return
     if (!pending || RANK[reason] > RANK[pending]) pending = reason
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
@@ -98,12 +98,13 @@ export function watchRepo(repo: string, onChange: (reason: RepoChange) => void, 
 
   const follow = async (relative: string) => {
     // This repository's .git has watchers of its own, and one inside it is another's business.
-    if (relative.split(/[\\/]/).includes('.git')) return
+    if (closed || relative.split(/[\\/]/).includes('.git')) return
     // A link is not followed: git records where it points and never looks past it.
     const info = await lstat(join(repo, relative)).catch(() => null)
     const known = watchers.get(relative)
     if (known && (!info || known.id !== identity(info))) drop(relative)
     if (!info?.isDirectory() || watchers.has(relative) || (await isIgnored(repo, relative))) return
+    if (closed) return
     add(relative)
     // Folders made inside it before that watcher (mkdir -p, a checkout) were announced to no one.
     const inside = await readdir(join(repo, relative), { withFileTypes: true }).catch(() => [])
